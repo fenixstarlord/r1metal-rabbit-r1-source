@@ -53,7 +53,8 @@ R1 (fork)
   carrier's NAT that forgets the tunnel's port between packets is met by the R1's next packet.
 - Each tunnel ends at a router, not at the service. Inside it, plain HTTP to Hermes and Speakr; the last
   hop, router to service, is plain HTTP on the owner's own LAN, the Hermes key and the Speakr token with it.
-- Hermes must listen on the Mac's LAN address (`API_SERVER_HOST`), not only `127.0.0.1`. Each router's
+- Hermes listens on the Mac's loopback alone (`API_SERVER_HOST`). A relay on the Mac's LAN address, port
+  8642, passes plain TCP on to it and takes connections from the R1's tunnel address only. Each router's
   firewall must let the R1's VPN client reach only its service's port (Hermes 8642, Speakr's), not the
   rest of the LAN.
 - Upstream's one static binary, with no second process, stays as it is.
@@ -114,13 +115,25 @@ device check has passed.
 **1. The Hermes tunnel**
 Do it in this order, and stop at the first step that fails:
 1. The owner, no firmware: on the Hermes site's UniFi router, a WireGuard VPN server, a client for the R1,
-   and a firewall rule that lets that client reach only the Mac's port 8642; Hermes listening on the Mac's
-   LAN address. Import the client's config into the WireGuard app on a phone, turn its WiFi off, and open
-   `http://MAC-LAN-IP:8642/health`. This proves the router is reachable from a carrier's network.
+   and a firewall rule that lets that client reach only the Mac's port 8642. Hermes keeps listening on the
+   Mac's loopback alone; a relay on the Mac's LAN address, port 8642, passes plain TCP on to it and takes
+   connections from the R1's tunnel address only.
+   Done 2026-11-28, but for the firewall rule, which is not confirmed: the owner's phone brought the tunnel
+   up, and the relay runs under launchd (`ai.hermes.r1-wireguard-relay`). Hermes was not fetched from the
+   phone; step 2 fetched it from the R1.
 2. Spike, no firmware design yet: from a throwaway build, take that config, bring the tunnel up with a TUN
-   device and a route for the Mac's address, and fetch `/health` over LTE with WiFi off.
+   device and a route for the Mac's address, and fetch `/health` from outside the Hermes site.
+   Done 2026-11-28 on the local branch `spike/hermes-tunnel`, which is never merged. `Config::parse` took
+   UniFi's export unchanged. Upstream's `Peer` between a TUN device and a UDP socket, with one host route
+   for the Mac's address, carried the kernel's TCP: `GET /health` answered `200 OK` every 10 s, on the
+   Hermes site's WiFi (the tunnel up 26 ms after its handshake began, an answer in 30 to 115 ms) and from a
+   neighbour's WiFi (up after 52 ms, an answer in 150 to 430 ms, two of seven near 1.2 s). When that WiFi
+   was lost and the R1 joined the Hermes site's again, the tunnel was up 1.1 s after the loss. Not checked:
+   a carrier's network, the R1's own LTE, sleep and wake.
 3. The part that owns a tunnel: its config, TUN device, route and network hold, up while awake and down
-   before sleep, its log lines; every decision in `funcore`.
+   before sleep, its log lines; every decision in `funcore`. A request waits for the tunnel's session: the
+   spike's first fetch of each stay took 1.0 to 1.2 s, because `Peer` drops a packet sent before a session
+   stands and the kernel sends its SYN again only a second later.
 4. Plain HTTP only through a tunnel; console verbs for the Hermes tunnel config, the Hermes address and key.
 
 Check: a console verb fetches Hermes `GET /health` through the tunnel from outside the Hermes site, again
@@ -219,24 +232,27 @@ the R1.
    changes to funcore and impshell: build 124 s, flash 13 s (vbmeta, dtbo and boot to the other slot),
    20 s from the flash's end until the new firmware answers `ping`, the safe open 0.3 s after the console's
    `passphrase`, the smoke run, screenshot and logs 3 s: 160 s in all, about 7 min with the gates.
-3. **Two tunnels to UniFi routers.** None of this is proven on the device; phase 1's first two steps answer
-   most of it.
+3. **Two tunnels to UniFi routers.** Phase 1's spike answered the Hermes site's part on the device
+   (2026-11-28); the Speakr site's, a carrier's network and an IPv6-only APN are still open.
    - Each router must be reachable from outside. A router behind its ISP's carrier NAT is not: its WAN
      address in UniFi is in `100.64.0.0/10`, or differs from what an IP-lookup site shows. A WAN address
      that changes needs UniFi's dynamic DNS, which upstream's WireGuard follows by looking the name up again.
    - The two sites' LANs, and the two tunnels' own subnets, must not overlap (UniFi often defaults to
      `192.168.1.0/24`); if they do, one site is renumbered.
-   - UniFi's exported config: what its `AllowedIPs`, `DNS`, `MTU` and `Endpoint` hold, and whether
-     `Config::parse`, freed of the router's rules, takes it unchanged.
-   - On the Hermes site's own WiFi, the R1 reaches its router's WAN address from inside the LAN. If that
-     fails, a funcore rule goes direct while the R1's own address is in the service's network.
+   - UniFi's exported config holds an IPv4 and an IPv6 `Address`, an IPv4 and an IPv6 `DNS`,
+     `AllowedIPs = 0.0.0.0/0,::/0`, no `MTU`, and an `Endpoint` by name. `Config::parse` takes it unchanged,
+     so the tunnel's part needs no second parser; what it must not take over from the router is the use of
+     `AllowedIPs` and `DNS`, since it routes one address and asks no resolver through the tunnel.
+   - On the Hermes site's own WiFi, the R1 reaches its router's WAN address from inside the LAN: the spike's
+     tunnel came up there and carried the fetch, so no rule to go direct is needed on that site.
    - IPv6-only APNs: upstream reaches IPv4 through the network's NAT64 itself, and its router's tunnel
      already crosses it. Check that the device's own tunnels do too.
    - The new TUN devices must not take `tun0` while the router still uses it (until phase 10).
    - Connect time after each wake: one handshake, expected well under a second on LTE.
    - `crates/impshell/tests/boundaries.rs`: the new part must pass the layer rules, with every decision
      about a tunnel (when to bring it up, take it down, retry) in `funcore`.
-   - Fallback if kernel routing through a TUN device fails: a TCP/IP stack in userspace over the tunnel.
+   - Kernel routing through a TUN device works: a host route over the tunnel's interface beside the
+     network's default route, with policy routing off. No TCP/IP stack in userspace is needed.
      Fallback if a router cannot be reached from outside: NetBird as this plan first had it, or a gateway.
 4. **Reply latency.** A Hermes turn with tools can run long. Upstream fails a turn after 120 s without
    data; Hermes sends keepalive comments every 10 s, which should count as data.
