@@ -151,6 +151,11 @@ enum Task {
         /// The MP4 written
         out: PathBuf,
     },
+    /// Save one whole frame of a running R1's screen as a PNG, with this computer's ffmpeg
+    Shot {
+        /// The PNG written
+        out: PathBuf,
+    },
     /// Print the bootloader's variables and its log, leaving the R1 in fastboot
     Bootloader,
 }
@@ -234,6 +239,7 @@ fn run(task: Task, choice: &link::Choice) -> Result<()> {
         Task::Pull { remote, local } => remote::pull(&mut console()?, &remote, &local),
         Task::Push { local, remote } => remote::push(&mut console()?, &local, &remote),
         Task::Record { out } => record::record(choice, &out),
+        Task::Shot { out } => record::shot(choice, &out),
         Task::Bootloader => {
             let mut bootloader = flash::reach_fastboot(choice)?;
             bootloader.variables()?.iter().for_each(|line| println!("{line}"));
@@ -286,10 +292,13 @@ mod tests {
         let pull = Task::Pull { remote: "/dev/mmcblk0p6".into(), local: "nvdata.img".into() };
         let push = Task::Push { local: "loops".into(), remote: "/loops".into() };
         let record = Task::Record { out: "demo.mp4".into() };
+        let shot = Task::Shot { out: "screen.png".into() };
         let lines = [
             ("r1 --device 5-4.2.2 pull /dev/mmcblk0p6 nvdata.img", Some((Some("5-4.2.2".into()), pull))),
             ("r1 --device 6789 push loops /loops", Some((Some("6789".into()), push))),
             ("r1 --device 5-4.2.3 record demo.mp4", Some((Some("5-4.2.3".into()), record))),
+            ("r1 --device 5-4.2.3 shot screen.png", Some((Some("5-4.2.3".into()), shot))),
+            ("r1 shot screen.png", Some((None, Task::Shot { out: "screen.png".into() }))),
             ("r1 logs", Some((None, logs(false)))),
             ("r1 logs -f", Some((None, logs(true)))),
             ("r1 logs --follow", Some((None, logs(true)))),

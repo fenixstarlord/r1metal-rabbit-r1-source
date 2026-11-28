@@ -90,6 +90,7 @@ cargo r1 logs                   # copy every log on the R1 into logs/device; log
 cargo r1 pull /data/camera/pictures pictures   # copy a file or directory from the R1
 cargo r1 push NAME.mp4 /data/camera/videos/NAME.mp4   # copy a file to the R1, replacing what is there
 cargo r1 record demo.mp4        # record the screen to an H.264 MP4 at 60 fps until Ctrl-C, using this computer's ffmpeg
+cargo r1 shot screen.png        # save one frame of the live screen as a PNG, using this computer's ffmpeg
 cargo r1 bootloader             # print the bootloader's variables and log; the R1 stays in fastboot
 ```
 
