@@ -4,7 +4,8 @@ A fork of r1metal that turns the Rabbit R1 into a push-to-talk remote for a self
 This file is for the coding agent that does the work. Read `docs/overview.md` and `docs/architecture.md`
 in full first, as upstream's README demands; every path below is relative to the source repo.
 
-Read on 2026-11-28. Nothing here has been run on a device.
+Read on 2026-11-28. Nothing here has been run on a device. The network changed from NetBird to two
+WireGuard tunnels the same day (owner, 2026-11-28).
 
 | Source | Pin |
 |---|---|
@@ -13,41 +14,49 @@ Read on 2026-11-28. Nothing here has been run on a device.
 | https://github.com/NousResearch/hermes-agent `gateway/platforms/api_server.py` | `29bbd2d` (2026-11-28) |
 | https://hermes-agent.nousresearch.com/docs/user-guide/features/api-server | read 2026-11-28 |
 | https://murtaza-nasir.github.io/speakr/user-guide/api-reference/ | read 2026-11-28, first 100,000 characters |
-| https://docs.netbird.io/client/environment-variables and https://docs.netbird.io/use-cases/netbird-on-faas | search excerpts read 2026-11-28; read both pages in full before phase 1 |
+| Ubiquiti's help pages on the UniFi WireGuard VPN server | not read yet; read before phase 1 |
 
 ## Decisions (owner, 2026-11-28)
 
 | Topic | Decision |
 |---|---|
 | Base | Fork `r1metal-rabbit-r1-source`. Stays GPL-2.0-or-later. |
-| Network | NetBird's own client runs on the R1 as a real peer. No gateway, and none of upstream's WireGuard. The battery cost is accepted. SIM data, WiFi when a known network is in reach (upstream behaviour). |
-| Speech | OpenAI direct from the R1 for transcription and the spoken reply, as upstream does. This traffic does not use NetBird. Speech stays on a hosted service: the Mac has not the computing power to run it (owner, 2026-11-28). Another hosted speech service may replace OpenAI later (phase 8). |
+| Network | Two WireGuard tunnels from the R1, each to the UniFi router of one site, which runs WireGuard's server: one to the Hermes site, one to the Speakr site. Upstream's own WireGuard carries both; no NetBird, no gateway, no second program. SIM data, WiFi when a known network is in reach (upstream behaviour). |
+| Speech | OpenAI direct from the R1 for transcription and the spoken reply, as upstream does. This traffic does not use the tunnels. Speech stays on a hosted service: the Mac has not the computing power to run it (owner, 2026-11-28). Another hosted speech service may replace OpenAI later (phase 8). |
 | Apps | Native firmware only, a hard requirement. Every app is Rust in `funcore` + `impshell`. There will be few. |
-| Keep | Voice conversation (re-pointed at Hermes), session list, settings, WiFi, mobile data, all six themes, the camera driver (photos sent to Hermes), the notes recorder (uploads to Speakr). |
-| Remove | Signal, calls, news, browser, bell, translator, pixel cam, Pokédex, rolls and video, the robot's memory and tools, lending the SIM to a computer, and with it the router, its address translation and upstream's WireGuard. |
+| Keep | Voice conversation (re-pointed at Hermes), session list, settings, WiFi, mobile data, all six themes, the camera driver (photos sent to Hermes), the notes recorder (uploads to Speakr), upstream's WireGuard (it carries the tunnels). |
+| Remove | Signal, calls, news, browser, bell, translator, pixel cam, Pokédex, rolls and video, the robot's memory and tools, lending the SIM to a computer, and with it the router and its address translation. |
 | Later | Proactive alerts from Hermes. Not in this plan. |
-| Machines | One Mac is the dev machine (the R1 on its USB cable), the Hermes machine and a NetBird peer. |
+| Machines | One Mac is the dev machine (the R1 on its USB cable) and the Hermes machine, on the Hermes site's network. Speakr runs on a machine on another network, the Speakr site. Each site's gateway is a UniFi router with WireGuard built in. |
 
 ## Target shape
 
 ```
-R1 (fork)                                                   the Mac (NetBird peer)
-  hold-to-talk ── audio ─────────────────────────────────▶ OpenAI (direct, TLS)
-  conversation ─┐
-  notes ────────┴ SOCKS5 127.0.0.1:1080 ─▶ netbird (child process, netstack mode)
-                                              └─ NetBird's WireGuard, P2P or relayed ─▶ Hermes API :8642, Speakr
+R1 (fork)
+  hold-to-talk ── audio ───────────────────────────────────────▶ OpenAI (direct, TLS)
+  conversation ── tunnel "hermes" ─▶ UniFi router, Hermes site ─▶ the Mac: Hermes API :8642
+  notes ───────── tunnel "speakr" ─▶ UniFi router, Speakr site ─▶ Speakr's machine
 ```
 
-- NetBird's Go client runs as a child process in netstack mode (`NB_USE_NETSTACK_MODE=true`): WireGuard
-  and its TCP/IP stack in userspace, no TUN device, no routes, no netfilter, which upstream's kernel
-  has compiled out. It exposes the NetBird network as a SOCKS5 proxy on loopback
-  (`NB_SOCKS5_LISTENER_PORT`, default 1080). The firmware dials Hermes and Speakr through that proxy.
-- Netstack mode has no DNS: peers are reached by NetBird IP only. The Hermes address is kept as an IP.
-- The tunnel is end to end between the R1 and the Mac, so plain HTTP to Hermes inside it is acceptable.
-- Hermes must listen on the Mac's NetBird address (`API_SERVER_HOST`), not only `127.0.0.1`, and the
-  NetBird access policy must let the R1's group reach ports 8642 and Speakr's.
-- This departs from upstream's "one static binary, no second process" design. That is the accepted price
-  of not rewriting NetBird's management, signal, ICE and relay protocols in Rust.
+- Each tunnel is upstream's WireGuard (`net::wireguard`, the side that begins) to that site's router. The
+  firmware makes a TUN device per tunnel and a kernel route for the one address of the tunnel's service
+  over it; the kernel's own TCP does the rest, so no TCP/IP stack in userspace. Plain routes need no
+  policy routing, which upstream's kernel has compiled out; `CONFIG_TUN` is in, and `sys/iface.rs`
+  already opens TUN devices and adds routes.
+- Only the service's address is routed into its tunnel, whatever the config's `AllowedIPs` say, so a
+  config exported from UniFi is imported as it is. Hermes and Speakr are kept as LAN IP addresses; no DNS
+  inside a tunnel.
+- The Hermes tunnel is up while the device is awake and a Hermes config is kept, and goes down before
+  sleep. The Speakr tunnel is up only for an upload and goes down after it. Each holds the network while
+  up (`Online::hold`).
+- The R1 always begins; nothing reaches it from outside, so no `PersistentKeepalive` is needed. A
+  carrier's NAT that forgets the tunnel's port between packets is met by the R1's next packet.
+- Each tunnel ends at a router, not at the service. Inside it, plain HTTP to Hermes and Speakr; the last
+  hop, router to service, is plain HTTP on the owner's own LAN, the Hermes key and the Speakr token with it.
+- Hermes must listen on the Mac's LAN address (`API_SERVER_HOST`), not only `127.0.0.1`. Each router's
+  firewall must let the R1's VPN client reach only its service's port (Hermes 8642, Speakr's), not the
+  rest of the LAN.
+- Upstream's one static binary, with no second process, stays as it is.
 
 ## What upstream already provides
 
@@ -56,6 +65,10 @@ R1 (fork)                                                   the Mac (NetBird pee
   `cargo r1 record FILE.mp4`, `cargo r1 pull|push`. On macOS the build runs in the Lima VM `r1metal`.
 - **Host checks.** `scripts/gates.sh` (tests, clippy twice, fmt, visibility), about 2,900 tests, and
   `cargo run -p r1-funcore --example shot -- ...` renders screens to PNG with no device.
+- **WireGuard.** `funcore/src/net/wireguard/`: the side that begins, its handshake (Noise IKpsk2), cookies,
+  replay window, one peer's sessions and timers as the whitepaper sets them, and `Config::parse` of the
+  text `wg-quick` takes. X25519 and the ciphers over AWS-LC in `impshell/src/crypto/wireguard.rs`. The
+  peer's name is looked up again when it stops answering. Today only the router uses it.
 - **Recipes** in `docs/architecture.md`: a new part, a new screen in the tree, a new voice job, a new kept
   file, a new user of the network. Follow them; do not build a second home for a concept.
 
@@ -63,14 +76,14 @@ R1 (fork)                                                   the Mac (NetBird pee
 
 | Area | Today | Change |
 |---|---|---|
-| NetBird | None. Process 1 (`impshell/src/pid1.rs`) starts and supervises one program, the app. The disk has no shell, no libc, no `/etc/resolv.conf` and no CA bundle; the radio is powered only while a thread holds the network (`Online::hold`). | A new part that owns the `netbird` child: starts it while the device is awake and the service is wanted, holds the network for it, stops it before sleep, reports up, down and why. Each of the gaps in the left column has to be filled for a Go program (see Test first). |
-| Dialling | `impshell/src/net/dial.rs` connects directly; `codec::http` refuses `http` and `ws`; every connection gets TLS (`tls::Stream`). | A SOCKS5 client (the handshake's bytes in `funcore/src/net/`, the connection in `dial.rs`) and plain HTTP only for a connection made through it. Nothing else loses TLS. |
+| Tunnels | Upstream's WireGuard serves the router alone: one config, kept in `.r1metal/router/tunnel`, carrying a computer's packets on the cable, never the R1's own. `Config::parse` refuses a config without `AllowedIPs = 0.0.0.0/0` or without an IPv4 `DNS`. The radio is powered only while a thread holds the network (`Online::hold`). | A new part that owns the device's own tunnels, one per kept config (`hermes`, `speakr`): the TUN device, the route for the service's address, the WireGuard peer between them, the network held while up; up and down as funcore decides (Hermes: while awake; Speakr: for an upload); reports up, down and why. It uses `net::wireguard` and `crypto/wireguard.rs` as they are, with no second WireGuard. `Config::parse` stops holding every config to the router's rules: the router keeps its checks until phase 6 removes it, and a tunnel of the device's own takes a config whose `AllowedIPs` name only the far network and that has no `DNS`. |
+| Dialling | `impshell/src/net/dial.rs` connects directly; `codec::http` refuses `http` and `ws`; every connection gets TLS (`tls::Stream`). | Plain HTTP only for a connection to a service's kept address while its tunnel is up. Nothing else loses TLS. |
 | Conversation | `impshell/src/chat/turn.rs` + `funcore/src/openai/chat/` speak OpenAI's Responses WebSocket, with instructions, memory, tools and compaction. | A Hermes turn: `POST /api/sessions/{id}/chat/stream`, body `{"message": ...}`, bearer key, SSE (`assistant.delta`, `tool.started`, `tool.completed`, `tool.failed`, then `run.completed` / `run.failed` / `run.cancelled`; skip lines starting with `:`). `funcore/src/openai/sse.rs` already parses SSE. Instructions, memory, recollection and tools go: Hermes owns them. |
 | Speech | `openai::transcript::transcribe` (`gpt-transcribe`) and the reader (`gpt-realtime-2.1-mini`, passages from `domain::chat::passage`). | Kept as is. Keep the boundary narrow so speech can move to another service later. |
 | Sessions | One endless conversation. | New screen: `GET /api/sessions?limit=&offset=`, `POST /api/sessions`, pick one, keep the current id as a kept file. Wheel scrolls, button picks, a line for NEW. |
 | Photos | `Beckon::Look` makes a 1024x1024 `camera::Shot` that waits for the next message (`Chore::Show`, `Turns::take_photo`). | Same flow, sent to Hermes as an inline image. Hermes accepts inline images only, no file uploads. Verify the session chat body takes image content; if not, use `/v1/responses` with `X-Hermes-Session-Id`. |
-| Notes | `impshell/src/memos/` records AAC at 64 kbit/s; the scribe (`memos/scribe.rs`) transcribes and summarizes through OpenAI. | Scribe uploads instead: `POST /api/v1/recordings/upload`, multipart field `file` (+ `title`, `idempotency_key`), `Authorization: Bearer`. Status: `GET /api/v1/recordings/{id}/status`. Keep the backlog and retry rules. |
-| Secrets | OpenAI key via `r1 flash` / `r1 key`; tunnel config via console `tunnel BASE64` or QR. | Add the NetBird setup key (and management URL if self-hosted), the Hermes address + key and the Speakr address + token the same way: console verbs and kept files in the safe. NetBird's own state directory lives in the safe too. |
+| Notes | `impshell/src/memos/` records AAC at 64 kbit/s; the scribe (`memos/scribe.rs`) transcribes and summarizes through OpenAI. | Scribe uploads instead, through the Speakr tunnel: `POST /api/v1/recordings/upload`, multipart field `file` (+ `title`, `idempotency_key`), `Authorization: Bearer`. Status: `GET /api/v1/recordings/{id}/status`. Keep the backlog and retry rules. |
+| Secrets | OpenAI key via `r1 flash` / `r1 key`; the router's tunnel config via console `tunnel BASE64` or QR. | The two tunnel configs (UniFi's export, as text or QR) by name, the Hermes address + key and the Speakr address + token the same way: console verbs and kept files in the safe. |
 | Start-up | The safe's passphrase is typed on the device at every start. | Blocks an unattended flash loop. Add a console verb, in debug-shell builds only, that hands the passphrase to the safe's window. |
 
 ## Phases
@@ -92,16 +105,20 @@ device check has passed.
    `127.0.0.1:8480` that sends the wheel, the button and a finger, so screens can be tried without the R1.
    A mode of `crates/funcore/examples/shot/`, reusing its fakes and its event words.
 
-**1. NetBird on the R1**
+**1. The Hermes tunnel**
 Do it in this order, and stop at the first step that fails:
-1. Spike, no firmware design yet: get NetBird's linux arm64 client onto the device, start it by hand from
-   a throwaway build in netstack mode with a setup key (`netbird up -F`), and see the R1 appear as a peer
-   in the NetBird dashboard. This proves or kills the approach.
-2. The part that owns the child process, its network hold, its start and stop around sleep, its log lines.
-3. The SOCKS5 client and plain HTTP through it; console verbs for the setup key, the Hermes address and key.
+1. The owner, no firmware: on the Hermes site's UniFi router, a WireGuard VPN server, a client for the R1,
+   and a firewall rule that lets that client reach only the Mac's port 8642; Hermes listening on the Mac's
+   LAN address. Import the client's config into the WireGuard app on a phone, turn its WiFi off, and open
+   `http://MAC-LAN-IP:8642/health`. This proves the router is reachable from a carrier's network.
+2. Spike, no firmware design yet: from a throwaway build, take that config, bring the tunnel up with a TUN
+   device and a route for the Mac's address, and fetch `/health` over LTE with WiFi off.
+3. The part that owns a tunnel: its config, TUN device, route and network hold, up while awake and down
+   before sleep, its log lines; every decision in `funcore`.
+4. Plain HTTP only through a tunnel; console verbs for the Hermes tunnel config, the Hermes address and key.
 
-Check: a console verb fetches Hermes `GET /health` through NetBird over LTE with WiFi off, and again after
-a sleep and wake. Record how long from wake to first byte, and whether the path is P2P or relayed.
+Check: a console verb fetches Hermes `GET /health` through the tunnel over LTE with WiFi off, again on the
+Hermes site's WiFi, and again after a sleep and wake. Record how long from wake to first byte.
 
 **2. Hermes conversation**
 Replace the OpenAI turn with the Hermes turn; keep transcription and the spoken reply. Check:
@@ -115,12 +132,16 @@ the R1 appears in Hermes, and switching changes what Hermes remembers.
 A photo taken for the robot goes with the next message. Check: Hermes describes it.
 
 **5. Notes to Speakr**
-Check: a note recorded on LTE appears in Speakr and reaches `COMPLETED`; one recorded offline uploads later.
+The owner sets up the Speakr site's router as in phase 1, step 1, for Speakr's port. The Speakr tunnel
+is a second config for the same part, up for an upload and down after it. Check: a note recorded on LTE
+appears in Speakr and reaches `COMPLETED`; one recorded offline uploads later; the tunnel is down between
+uploads.
 
 **6. Strip**
 First hide: take the removed features out of `TREE` (`ui/screen/tree.rs`), the way the `extras` feature
 hides the Pokédex, and stop starting their parts. Then delete module by module, gates green after each.
-Hiding first keeps upstream merges possible while the fork settles.
+Hiding first keeps upstream merges possible while the fork settles. The router goes, with its address
+translation and its checks on a tunnel's config; `net::wireguard` stays.
 
 **7. App recipe**
 A worked example app (smallest possible: one screen, one part, one kept file) and an `AGENTS.md` section
@@ -143,19 +164,25 @@ whichever the owner prefers; the other stays selectable.
    (24 cores, VM with all of them and 32 GiB), 2026-11-28: first setup and build 9 min 23 s from a fresh
    clone; `r1 build` with nothing changed 12 s, after a change to impshell 75 s, after a change to funcore
    127 s; `scripts/gates.sh` 5 min 12 s. Flash time not measured yet.
-3. **NetBird as a child process.** None of this is proven on the device; the phase 1 spike answers it.
-   - Where the binary lives: in the boot image's ramdisk (check the `boot` partition's size first; the
-     image is about 20 MB today) or on the data partition, pushed with `r1 push`.
-   - What a Go program expects and the device lacks: a resolver (`/etc/resolv.conf`; upstream resolves
-     names itself over TLS), CA roots (`SSL_CERT_FILE`; upstream compiles its roots in), a loopback
-     interface that is up, a writable state directory, a home for its log.
-   - Memory and CPU beside a firmware that draws at 60 fps on the same four small cores.
-   - Connect time after each wake, and the path on carrier NAT: expect relayed more often than P2P.
-   - IPv6-only APNs, where upstream reaches IPv4 through NAT64 itself and a Go program will not.
+3. **Two tunnels to UniFi routers.** None of this is proven on the device; phase 1's first two steps answer
+   most of it.
+   - Each router must be reachable from outside. A router behind its ISP's carrier NAT is not: its WAN
+     address in UniFi is in `100.64.0.0/10`, or differs from what an IP-lookup site shows. A WAN address
+     that changes needs UniFi's dynamic DNS, which upstream's WireGuard follows by looking the name up again.
+   - The two sites' LANs, and the two tunnels' own subnets, must not overlap (UniFi often defaults to
+     `192.168.1.0/24`); if they do, one site is renumbered.
+   - UniFi's exported config: what its `AllowedIPs`, `DNS`, `MTU` and `Endpoint` hold, and whether
+     `Config::parse`, freed of the router's rules, takes it unchanged.
+   - On the Hermes site's own WiFi, the R1 reaches its router's WAN address from inside the LAN. If that
+     fails, a funcore rule goes direct while the R1's own address is in the service's network.
+   - IPv6-only APNs: upstream reaches IPv4 through the network's NAT64 itself, and its router's tunnel
+     already crosses it. Check that the device's own tunnels do too.
+   - The new TUN devices must not take `tun0` while the router still uses it (until phase 6).
+   - Connect time after each wake: one handshake, expected well under a second on LTE.
    - `crates/impshell/tests/boundaries.rs`: the new part must pass the layer rules, with every decision
-     about the child (when to start, stop, retry) in `funcore`.
-   - Fallback if the spike fails: NetBird in TUN mode, which needs kernel options upstream removed
-     (policy routing), or the gateway design this plan first had.
+     about a tunnel (when to bring it up, take it down, retry) in `funcore`.
+   - Fallback if kernel routing through a TUN device fails: a TCP/IP stack in userspace over the tunnel.
+     Fallback if a router cannot be reached from outside: NetBird as this plan first had it, or a gateway.
 4. **Reply latency.** A Hermes turn with tools can run long. Upstream fails a turn after 120 s without
    data; Hermes sends keepalive comments every 10 s, which should count as data.
 5. **Upstream churn.** One developer. The source repo has no tags: each release lands as one commit whose
