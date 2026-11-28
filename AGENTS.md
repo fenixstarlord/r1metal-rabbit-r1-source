@@ -44,6 +44,9 @@ about 5 minutes. The gates are green before every commit; they are a floor, not 
   erase the R1.
 - macOS asks "Allow accessory to connect?" after every reboot of the R1, unless the owner has set accessories
   to connect automatically when unlocked.
+- `scripts/loop.sh` is the device loop in one command: gates (`--no-gates` skips them), build, flash,
+  ping, the safe opened with the passphrase from the macOS Keychain item `r1metal-safe`, `scripts/smoke.r1`,
+  a screenshot and the log's tail into `logs/loop/`. It stops at the first failing step.
 - A phase is done only when its device check in PLAN.md has passed on the R1. Say what was run and seen;
   say plainly what could not be checked.
 

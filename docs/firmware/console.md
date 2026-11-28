@@ -4,7 +4,7 @@ A line protocol over the gadget's CDC ACM function. The gadget (`1d6b:0104`, pro
 
 - Each time `r1` opens the console to read answers, it sends `ping` with a word unique to this session and discards everything before the matching answer, so the rest of an interrupted reply is never taken for the next command's. A firmware that does not accept a word refuses the ping, which also ends the discarding.
 - Two commands the main loop answers at once, `key` without an argument before a flash and `record off`, get 2 s (`Console::ask_at_once`, `ANSWERS_WITHIN` in `link/console.rs`), and never one the device answers once another thread has done it (`Command::needs_thread`: `key KEY` and the debug shell's verbs, `tunnel` among them); a console that has not answered by then counts as silent. Every other command is waited for as long as the device takes.
-- A batch (`r1 sh -`, one command per line of standard input) prints `$ line` before each reply and `! error` for a refusal. It continues after a refused command and stops at the first link error.
+- A batch (`r1 sh -`, one command per line of standard input) prints `$ line` before each reply and `! error` for a refusal. A line that is blank, or whose first non-space character is `#`, runs nothing. It continues after a refused command and stops at the first link error.
 
 | Direction | Line | Meaning |
 |---|---|---|

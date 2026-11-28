@@ -1,0 +1,5 @@
+# Read-only checks: nothing here changes the device, opens a network or calls a service.
+ping
+key
+cat /proc/uptime
+sum /proc/cmdline

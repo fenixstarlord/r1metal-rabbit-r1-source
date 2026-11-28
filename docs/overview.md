@@ -158,7 +158,7 @@ One file per format: `bootimg.rs`, `cpio.rs`, `lz4_legacy.rs` and `vbmeta.rs` wr
 | `rust-toolchain.toml` | the release of Rust every computer builds with, and the firmware's target |
 | `lima/r1metal.yaml` | the Lima VM that builds on macOS ([r1metal](../README.md#setup)) |
 | `udev/70-r1metal.rules` | the host's udev rule for the R1's USB modes |
-| `scripts/` | `setupcodebase.sh` and `backupdependencies.sh` ([r1metal](../README.md#setup)); `gates.sh` runs the gates and `unpackstock.sh` unpacks what of Rabbit's release their ignored tests are held to ([r1metal](../README.md#develop)); `fetchicons.sh` downloads every icon of Material Symbols Rounded and of the older Material Icons Round, `fetchglyphs.sh` Unifont's drawings and Noto Emoji's pictures. Each runs from the workspace root wherever it is called from |
+| `scripts/` | `setupcodebase.sh` and `backupdependencies.sh` ([r1metal](../README.md#setup)); `gates.sh` runs the gates, `loop.sh` the device loop (gates, build, flash, the safe, a smoke run, a screenshot and the log's tail) and `unpackstock.sh` unpacks what of Rabbit's release their ignored tests are held to ([r1metal](../README.md#develop)); `fetchicons.sh` downloads every icon of Material Symbols Rounded and of the older Material Icons Round, `fetchglyphs.sh` Unifont's drawings and Noto Emoji's pictures. Each runs from the workspace root wherever it is called from |
 
 Both wrappers keep the build machine's paths out of the binaries: the C wrapper records `$HOME` as `~`; the Rust wrapper also records cargo's crates under `/cargo` and the standard library's source under `/rustc`.
 

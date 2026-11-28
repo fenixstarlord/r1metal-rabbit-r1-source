@@ -121,6 +121,7 @@ cargo clippy --workspace --all-targets
 cargo clippy -p r1-impshell --no-default-features --all-targets   # the firmware without the debug shell
 cargo fmt --all -- --check
 cargo r1 visibility                                               # every item that reaches further than what uses it, and every item only tests use; takes minutes
+scripts/loop.sh                                                  # the device loop: gates, build, flash, ping, the safe, scripts/smoke.r1, a screenshot and the log tail; --no-gates skips the gates
 scripts/unpackstock.sh                                            # unpacks the ramdisk and the vendor firmware the image readers' ignored tests are held to, into stock/v0.8.293/unpacked/
 cargo test -p r1-impshell -- --ignored live_feeds_answer --nocapture   # fetch the news feeds over the host's network with impshell's code
 cargo test -p r1-impshell -- --ignored live_site_answers --nocapture   # ask PokéAPI for the German names and an entry, and fetch its artwork, over the host's network with impshell's code

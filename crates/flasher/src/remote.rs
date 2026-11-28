@@ -88,11 +88,17 @@ pub fn send_or_run(console: &mut Console, command: &Command) -> Result<()> {
     if command.ends_link() { console.send(command) } else { console.run(command, show) }
 }
 
+// True for a line of a batch that runs a command: not blank, and not a comment, which starts with `#`.
+fn runs_in_batch(line: &str) -> bool {
+    let trimmed = line.trim();
+    !trimmed.is_empty() && !trimmed.starts_with('#')
+}
+
 /// Runs every stdin line as a command over one connection, heading each reply with `$ line`; a failing link ends the batch.
 pub fn run_batch(console: &mut Console) -> Result<()> {
     for line in std::io::stdin().lines() {
         let line = line?;
-        if line.trim().is_empty() {
+        if !runs_in_batch(&line) {
             continue;
         }
         println!("{BATCH_HEADER}{line}");
@@ -338,6 +344,16 @@ mod tests {
     use super::samples::Device;
     use super::*;
     use crate::link::console::samples::console;
+
+    #[test]
+    fn batch_comments_run_nothing() {
+        for line in ["", "   ", "# a comment", "  # a comment"] {
+            assert!(!runs_in_batch(line), "{line:?} runs nothing");
+        }
+        for line in ["ping", " ping", "key"] {
+            assert!(runs_in_batch(line), "{line:?} runs");
+        }
+    }
 
     #[test]
     fn passphrase_not_in_a_command() {
