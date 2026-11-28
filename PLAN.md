@@ -26,7 +26,7 @@ WireGuard tunnels the same day (owner, 2026-11-28).
 | Apps | Native firmware only, a hard requirement. Every app is Rust in `funcore` + `impshell`. There will be few. |
 | Keep | Voice conversation (re-pointed at Hermes), session list, settings, WiFi, mobile data, all six themes, the camera driver (photos sent to Hermes), the notes recorder (uploads to Speakr), upstream's WireGuard (it carries the tunnels). |
 | Remove | Signal, calls, news, browser, bell, translator, pixel cam, Pokédex, rolls and video, the robot's memory and tools, lending the SIM to a computer, and with it the router and its address translation. |
-| Later | Proactive alerts from Hermes. Not in this plan. |
+| Later | Proactive alerts from Hermes. An offline maps app (map tiles on the data partition, drawn by the R1), after phase 9 shows whether the R1 can know where it is. Not in this plan. |
 | Machines | One Mac is the dev machine (the R1 on its USB cable) and the Hermes machine, on the Hermes site's network. Speakr runs on a machine on another network, the Speakr site. Each site's gateway is a UniFi router with WireGuard built in. |
 
 ## Target shape
@@ -152,6 +152,42 @@ No speech runs on the Mac. If the owner wants one, behind a setting, send transc
 reply to another hosted speech service instead of OpenAI, direct from the R1 like OpenAI's. Measure
 release-to-first-word and release-to-first-sound against OpenAI on the same phrases, on LTE. Keep
 whichever the owner prefers; the other stays selectable.
+
+**9. Location (owner, 2026-11-28)**
+The R1's position goes to Hermes, so that Hermes can give directions or send a map. Do it in this order,
+and stop at the first step that fails:
+1. Spike, no firmware design yet: in a throwaway build, turn Rabbit's GPS options back on
+   (`CONFIG_MTK_COMBO_GPS`, `CONFIG_MTK_GPS_SUPPORT`, which `kernel/config.changes` turns off), start the
+   chip's GPS function through WMT, and see what it sends. Find out whether a position needs MediaTek's
+   closed position engine (`mnld` in Rabbit's vendor partition, an Android program r1metal cannot run: it
+   has no libc), or whether the chip's output can be read into a fix by funcore. This proves or kills it.
+2. The part that owns the GPS: powered only while a fix is wanted, as the radio is only while the network
+   is held; every decision (when to look, how long, when a fix is good enough) in `funcore`.
+3. A message's head carries the city from the place service today (`[Friday 16 October 2026, 14:02,
+   Vienna, spoken]`). With a fix, and a setting the owner turns on, it carries the position too. It goes
+   to Hermes alone, never to OpenAI, and is never logged, as the place service's location is not.
+4. A map from Hermes shows on the R1: find out first how Hermes's API returns an image in a reply (inline,
+   or a link the R1 fetches through the tunnel); JPEG and PNG decoding exist.
+
+The GPS is written to be offered back to r1metal (owner, 2026-11-28):
+- Steps 1 and 2 are built in the fork, in commits of their own with nothing of Hermes in them.
+- Once phase 9 has passed its check, a fresh clone of upstream at its latest release takes those commits,
+  ported to upstream's tree as it stands (the features this fork strips are still there), with upstream's
+  gates green and a device check on upstream's firmware, and goes to upstream as a pull request. Upstream
+  has had none so far and lands each release as one commit; the owner approves the pull request before it
+  is opened.
+- Upstream writes what it needs itself and runs nothing closed. A GPS that needs `mnld` stays in the fork,
+  or is not done; only one whose fix funcore makes is offered.
+- It follows upstream's own homes and voice: the kernel options as a group of `kernel/config.changes` with
+  their reason, patches in `kernel/module-patches/` in its series, a docs page under `docs/hardware/` and
+  the part in `docs/firmware/`, credits for every source. Its first user upstream is the place service and
+  the clock's time zone, which a fix serves without the network.
+- Steps 3 and 4 are the fork's own.
+
+Check: a fix outdoors on LTE, with the time to first fix recorded; Hermes answers "how do I get to X" from
+the R1's position; a map Hermes sends shows on the screen.
+Fallback if the spike fails: the modem's cell ID against an offline cell database (OpenCelliD), or the
+place service's city, as today.
 
 ## Test first: things that could change the plan
 
