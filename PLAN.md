@@ -95,6 +95,10 @@ device check has passed.
 1. Fork the source repo and clone the fork. On the Mac: `brew install lima`, then
    `scripts/setupcodebase.sh` (first build fetches about 17 GB). Commit this file at the root.
 2. Flash an unmodified build to the R1. Confirm chat, LTE and WiFi work. Record build and flash times.
+   Done 2026-11-28 from a TrebleDroid GSI with the bootloader already unlocked: r1metal runs on slot b,
+   WiFi joins (in the network 241 ms after the look for it began) and a chat turn is answered and spoken
+   (answered in 2264 ms, the voice began 376 ms after its passage was asked for). LTE is not checked: the
+   R1 has no SIM, and will have none until Hermes works (owner, 2026-11-28).
 3. Add `AGENTS.md` (and `CLAUDE.md` pointing at it): read-first pages, the gates, the loop below.
 4. Add `scripts/loop.sh`: gates, build, flash, wait for `r1 sh ping`, open the safe, run a smoke file
    through `r1 sh -`, save a screenshot and the log tail. One command, non-zero exit on any failure.
@@ -117,8 +121,10 @@ Do it in this order, and stop at the first step that fails:
    before sleep, its log lines; every decision in `funcore`.
 4. Plain HTTP only through a tunnel; console verbs for the Hermes tunnel config, the Hermes address and key.
 
-Check: a console verb fetches Hermes `GET /health` through the tunnel over LTE with WiFi off, again on the
-Hermes site's WiFi, and again after a sleep and wake. Record how long from wake to first byte.
+Check: a console verb fetches Hermes `GET /health` through the tunnel from outside the Hermes site, again
+on the Hermes site's WiFi, and again after a sleep and wake. Record how long from wake to first byte.
+Until the R1 has a SIM, outside is a phone's hotspot on its carrier's network, WiFi to the R1; the same
+check over the R1's own LTE with WiFi off, and the IPv6-only APN's, wait for the SIM.
 
 **2. Hermes conversation**
 Replace the OpenAI turn with the Hermes turn; keep transcription and the spoken reply. Check:
@@ -134,7 +140,7 @@ A photo taken for the robot goes with the next message. Check: Hermes describes 
 **5. Notes to Speakr**
 The owner sets up the Speakr site's router as in phase 1, step 1, for Speakr's port. The Speakr tunnel
 is a second config for the same part, up for an upload and down after it. Check: a note recorded on LTE
-appears in Speakr and reaches `COMPLETED`; one recorded offline uploads later; the tunnel is down between
+(a phone's hotspot until the R1 has a SIM) appears in Speakr and reaches `COMPLETED`; one recorded offline uploads later; the tunnel is down between
 uploads.
 
 **6. Strip**
@@ -199,7 +205,8 @@ place service's city, as today.
    faster dev profile for iteration and keep release for what stays on the device. Measured on the Mac
    (24 cores, VM with all of them and 32 GiB), 2026-11-28: first setup and build 9 min 23 s from a fresh
    clone; `r1 build` with nothing changed 12 s, after a change to impshell 75 s, after a change to funcore
-   127 s; `scripts/gates.sh` 5 min 12 s. Flash time not measured yet.
+   127 s; `scripts/gates.sh` 5 min 12 s. The first flash wrote vbmeta, dtbo and boot to slot b; its time
+   is not measured apart from the wait for the key, and `scripts/loop.sh` times the next one.
 3. **Two tunnels to UniFi routers.** None of this is proven on the device; phase 1's first two steps answer
    most of it.
    - Each router must be reachable from outside. A router behind its ISP's carrier NAT is not: its WAN
