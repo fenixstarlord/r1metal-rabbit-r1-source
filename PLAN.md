@@ -105,6 +105,8 @@ device check has passed.
 5. Add `r1 shot FILE.png` to the flasher (one frame of the live screen; the recording function already
    streams frames) so an agent can look at the device.
 6. Console verb for the safe's passphrase (debug-shell builds).
+   Steps 3 to 6 passed on the R1 on 2026-11-28: the loop flashed this fork's build, opened the safe with
+   the passphrase from the Keychain, ran the smoke file and saved a screenshot of home.
 7. `shot live`: the real interface run on the Mac with every part faked, shown on a page at
    `127.0.0.1:8480` that sends the wheel, the button and a finger, so screens can be tried without the R1.
    A mode of `crates/funcore/examples/shot/`, reusing its fakes and its event words.
@@ -205,8 +207,10 @@ place service's city, as today.
    faster dev profile for iteration and keep release for what stays on the device. Measured on the Mac
    (24 cores, VM with all of them and 32 GiB), 2026-11-28: first setup and build 9 min 23 s from a fresh
    clone; `r1 build` with nothing changed 12 s, after a change to impshell 75 s, after a change to funcore
-   127 s; `scripts/gates.sh` 5 min 12 s. The first flash wrote vbmeta, dtbo and boot to slot b; its time
-   is not measured apart from the wait for the key, and `scripts/loop.sh` times the next one.
+   127 s; `scripts/gates.sh` 5 min 12 s. On the R1, `scripts/loop.sh --no-gates` after
+   changes to funcore and impshell: build 124 s, flash 13 s (vbmeta, dtbo and boot to the other slot),
+   20 s from the flash's end until the new firmware answers `ping`, the safe open 0.3 s after the console's
+   `passphrase`, the smoke run, screenshot and logs 3 s: 160 s in all, about 7 min with the gates.
 3. **Two tunnels to UniFi routers.** None of this is proven on the device; phase 1's first two steps answer
    most of it.
    - Each router must be reachable from outside. A router behind its ISP's carrier NAT is not: its WAN
