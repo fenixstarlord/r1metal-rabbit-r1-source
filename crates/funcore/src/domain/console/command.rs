@@ -8,7 +8,7 @@ use crate::hw::power::Power;
 use crate::input::Event;
 use crate::input::pose::Pose;
 use crate::logs::Logging;
-use crate::storage::safe::Passphrase;
+use crate::storage::safe::{MAX_LENGTH, MIN_LENGTH, Passphrase};
 use alloc::format;
 use alloc::string::{String, ToString};
 use core::str::FromStr;
@@ -36,9 +36,24 @@ pub const VERBS: [&str; 19] = [
     "at",
 ];
 /// The verbs of the debug shell.
-pub const SHELL_VERBS: [&str; 16] = [
-    "ls", "cat", "dmesg", "write", "rm", "mkdir", "rmdir", "read", "append", "sum", "unlock", "lock", "stage",
-    "commit", "tunnel", "bench",
+pub const SHELL_VERBS: [&str; 17] = [
+    "ls",
+    "cat",
+    "dmesg",
+    "write",
+    "rm",
+    "mkdir",
+    "rmdir",
+    "read",
+    "append",
+    "sum",
+    "unlock",
+    "lock",
+    "passphrase",
+    "stage",
+    "commit",
+    "tunnel",
+    "bench",
 ];
 
 /// The most bytes one `read` asks for: as base64 they make one line of 64 KiB.
@@ -122,6 +137,8 @@ pub enum Command {
     // The safe's passphrase, which opens the shell's gate to Signal's files and a restore's.
     Unlock(Passphrase),
     Lock,
+    // The made safe's passphrase, handed to its window as if typed and ended there.
+    Passphrase(Passphrase),
     // Makes the directory a restore's files are staged in, in place of what was staged or confirmed before.
     Stage,
     // Confirms the staged files, which take the partition's place at the next start.
@@ -159,6 +176,7 @@ impl core::fmt::Debug for Command {
             Command::Key(Some(_)) => f.write_str("key (given)"),
             Command::Pin(_) => f.write_str("pin (given)"),
             Command::Unlock(_) => f.write_str("unlock (given)"),
+            Command::Passphrase(_) => f.write_str("passphrase (given)"),
             Command::Tunnel(_) => f.write_str("tunnel (given)"),
             Command::At(text) => write!(f, "at {}", at::name_of(text)),
             command => f.write_str(&command.encode()),
@@ -173,6 +191,8 @@ pub enum ParseError {
     MissingArgument,
     UnexpectedArgument,
     NotANumber,
+    // A passphrase outside the window's length.
+    BadPassphrase,
     // A `read` of more than `READ_MOST` bytes.
     TooLong,
 }
@@ -185,6 +205,7 @@ impl ParseError {
             ParseError::MissingArgument => "missing argument",
             ParseError::UnexpectedArgument => "unexpected argument",
             ParseError::NotANumber => "not a number",
+            ParseError::BadPassphrase => "a passphrase has 6 to 12 characters",
             ParseError::TooLong => "a read takes at most 49152 bytes",
         }
     }
@@ -261,6 +282,11 @@ impl Command {
             "unlock" if rest.is_empty() => Err(ParseError::MissingArgument),
             "unlock" => Ok(Command::Unlock(rest.into())),
             "lock" => no_argument(Command::Lock),
+            "passphrase" if rest.is_empty() => Err(ParseError::MissingArgument),
+            "passphrase" if !(MIN_LENGTH..=MAX_LENGTH).contains(&rest.chars().count()) => {
+                Err(ParseError::BadPassphrase)
+            }
+            "passphrase" => Ok(Command::Passphrase(rest.into())),
             "stage" => no_argument(Command::Stage),
             "commit" => no_argument(Command::Commit),
             "tunnel" => path().map(Command::Tunnel),
@@ -343,6 +369,7 @@ impl Command {
             | Command::Dmesg
             | Command::Unlock(_)
             | Command::Lock
+            | Command::Passphrase(_)
             | Command::Stage
             | Command::Commit
             | Command::Tunnel(_)
@@ -385,10 +412,11 @@ impl Command {
         matches!(self, Command::Stage | Command::Commit | Command::Tunnel(_))
     }
 
-    /// True for a command another thread does and answers, the lines behind it waiting: a key to store, a tunnel's config to keep and every other debug shell verb.
+    /// True for a command another thread does and answers, the lines behind it waiting: a key to store, a passphrase for the safe's window, a tunnel's config to keep and every other debug shell verb.
     pub const fn needs_thread(&self) -> bool {
         match self {
             Command::Key(Some(_))
+            | Command::Passphrase(_)
             | Command::Dmesg
             | Command::Ls(_)
             | Command::Cat(_)
@@ -453,6 +481,7 @@ impl Command {
             Command::Sum(path) => format!("sum {path}"),
             Command::Unlock(passphrase) => format!("unlock {}", passphrase.as_str()),
             Command::Lock => "lock".into(),
+            Command::Passphrase(passphrase) => format!("passphrase {}", passphrase.as_str()),
             Command::Stage => "stage".into(),
             Command::Commit => "commit".into(),
             Command::Tunnel(code) => format!("tunnel {code}"),
@@ -510,6 +539,8 @@ mod tests {
             Command::Unlock("opening".into()),
             Command::Unlock(" two words ".into()),
             Command::Lock,
+            Command::Passphrase("opening".into()),
+            Command::Passphrase(" two words ".into()),
             Command::Stage,
             Command::Commit,
             Command::Tunnel("W0ludGVyZmFjZV0K".into()),
@@ -562,6 +593,11 @@ mod tests {
         assert_eq!(format!("{:?}", Command::Pin(Pin::parse("1234").unwrap())), "pin (given)", "nor a PIN");
         assert_eq!(format!("{:?}", Command::Unlock("opening".into())), "unlock (given)", "nor a passphrase");
         assert_eq!(
+            format!("{:?}", Command::Passphrase("opening".into())),
+            "passphrase (given)",
+            "nor one the window takes"
+        );
+        assert_eq!(
             format!("{:?}", Command::Tunnel("W0ludGVyZmFjZV0K".into())),
             "tunnel (given)",
             "nor a tunnel's config, which holds a key"
@@ -604,12 +640,13 @@ mod tests {
         );
     }
 
-    const EVERY_VERB: [&str; 36] = [
+    const EVERY_VERB: [&str; 37] = [
         "tunnel W0ludGVyZmFjZV0K",
         "bench",
         "sum /a",
         "unlock opening",
         "lock",
+        "passphrase opening",
         "stage",
         "commit",
         "pin 1234",
@@ -652,7 +689,7 @@ mod tests {
 
     #[test]
     fn file_verb_paths() {
-        let pathless = ["dmesg", "unlock", "lock", "stage", "commit", "tunnel", "bench"];
+        let pathless = ["dmesg", "unlock", "lock", "passphrase", "stage", "commit", "tunnel", "bench"];
         for (line, verb, command) in every_verb() {
             let is_file_verb = SHELL_VERBS.contains(&verb) && !pathless.contains(&verb);
             assert_eq!(command.path(), is_file_verb.then_some("/a"), "{line}: a verb on files alone has a path");
@@ -721,6 +758,18 @@ mod tests {
         assert_eq!(Command::parse("sum"), Err(ParseError::MissingArgument));
         assert_eq!(Command::parse("unlock"), Err(ParseError::MissingArgument));
         assert_eq!(Command::parse("lock now"), Err(ParseError::UnexpectedArgument));
+        assert_eq!(Command::parse("passphrase"), Err(ParseError::MissingArgument));
+        assert_eq!(Command::parse("passphrase short"), Err(ParseError::BadPassphrase), "shorter than the window takes");
+        assert_eq!(
+            Command::parse("passphrase thirteen chars"),
+            Err(ParseError::BadPassphrase),
+            "longer than the window takes"
+        );
+        assert_eq!(
+            ParseError::BadPassphrase.message(),
+            "a passphrase has 6 to 12 characters",
+            "the answer names the window's length"
+        );
         assert_eq!(Command::parse("stage now"), Err(ParseError::UnexpectedArgument));
         assert_eq!(Command::parse("commit now"), Err(ParseError::UnexpectedArgument));
         assert_eq!(Command::parse("tunnel"), Err(ParseError::MissingArgument));

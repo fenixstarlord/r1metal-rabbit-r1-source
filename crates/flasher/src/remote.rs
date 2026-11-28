@@ -2,6 +2,7 @@
 
 use crate::link::console::{Console, Refusal};
 use crate::link::{Choice, Guise, Transport, guise, plugged_in};
+use crate::prompt::{self, Attempt};
 use crate::{Result, link, of, part, read};
 use nusb::DeviceInfo;
 use r1_funcore::base::code;
@@ -9,14 +10,19 @@ use r1_funcore::base::file_names;
 use r1_funcore::domain::console::command::{Command, READ_MOST};
 use r1_funcore::domain::console::shell::{EntryKind, parse_listing_line};
 use r1_funcore::domain::console::wire::{LINE_BYTES, ReplyLine};
+use r1_funcore::storage::safe::Passphrase;
 use std::fs;
 use std::io::Write;
 use std::path::Path;
 
 /// `r1 sh -` reads commands from stdin.
 pub const BATCH_ARGUMENT: &str = "-";
+/// The verb that, given no argument, asks for the safe's passphrase and hands it to the safe's window.
+pub const PASSPHRASE: &str = "passphrase";
 // The verb that, given nothing, sets the device's clocks to this computer's.
 const CLOCK: &str = "clock";
+const ASKS_PASSPHRASE: &str = "Passphrase of the R1's safe, not shown: ";
+const PASSPHRASE_IN_COMMAND: &str = "a passphrase is not given in a command, where it would stay in the shell's history: r1 sh passphrase asks for it, not shown";
 const BATCH_HEADER: &str = "$ ";
 const BATCH_FAILURE: &str = "! ";
 // Bytes sent in one `append`: as base64, four characters for every three bytes, they take half the line the device takes.
@@ -62,7 +68,20 @@ pub fn command(line: &str) -> Result<Command> {
         let (utc, offset) = time_and_offset()?;
         return Ok(Command::Clock { utc, offset });
     }
+    let line = line.trim_start();
+    if line == PASSPHRASE || line.split_once(' ').is_some_and(|(verb, _)| verb == PASSPHRASE) {
+        return Err(PASSPHRASE_IN_COMMAND.into());
+    }
     Command::parse(line).map_err(|e| e.message().into())
+}
+
+/// `r1 sh passphrase`: the safe's passphrase, asked for at a terminal without being shown, or a line of standard input where that is no terminal.
+pub fn ask_passphrase() -> Result<Command> {
+    let passphrase = prompt::ask(ASKS_PASSPHRASE, |typed| match typed {
+        Some(text) => Ok(Attempt::Taken(Passphrase::from(text))),
+        None => Ok(Attempt::Refused("no passphrase given".into())),
+    })?;
+    Ok(Command::Passphrase(passphrase))
 }
 
 pub fn send_or_run(console: &mut Console, command: &Command) -> Result<()> {
@@ -319,6 +338,14 @@ mod tests {
     use super::samples::Device;
     use super::*;
     use crate::link::console::samples::console;
+
+    #[test]
+    fn passphrase_not_in_a_command() {
+        for line in ["passphrase opening", "passphrase", " passphrase opening"] {
+            assert!(command(line).is_err(), "{line}: a passphrase given in a command stays in the shell's history");
+        }
+        assert!(crate::tests::parsed("r1 sh passphrase").is_some(), "r1 asks for it instead");
+    }
 
     #[test]
     fn append_fits_line() {

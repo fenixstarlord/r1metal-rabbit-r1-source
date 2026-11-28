@@ -3,6 +3,7 @@
 use super::answer::keep_refusal;
 use super::wire::{Line, Reply};
 use crate::hw::power::Power;
+use crate::storage::safe::Refusal;
 use alloc::collections::VecDeque;
 use alloc::string::String;
 
@@ -68,6 +69,18 @@ impl Queue {
             reply
         })
     }
+
+    /// The answer to a passphrase handed to the safe's window; none where the port hung up meanwhile.
+    pub fn take_passphrase_answer(&mut self, outcome: &Result<(), Refusal>) -> Option<Reply> {
+        self.take_answer().then(|| {
+            let mut reply = Reply::default();
+            match outcome {
+                Ok(()) => reply.ok(),
+                Err(refusal) => reply.err(refusal.to_answer_line()),
+            };
+            reply
+        })
+    }
 }
 
 #[cfg(test)]
@@ -118,5 +131,22 @@ mod tests {
         queue.begin_wait();
         queue.note_hang_up();
         assert!(queue.take_keep_answer(&Ok(())).is_none());
+    }
+
+    #[test]
+    fn passphrase_answers() {
+        let mut queue = Queue::default();
+        queue.begin_wait();
+        let answer = queue.take_passphrase_answer(&Ok(())).expect("the host waits");
+        assert_eq!(answer.bytes(), b"ok\r\n", "the safe opened");
+        queue.begin_wait();
+        let wrong = queue.take_passphrase_answer(&Err(Refusal::Wrong)).expect("the host waits");
+        assert_eq!(wrong.bytes(), b"err wrong passphrase\r\n");
+        queue.begin_wait();
+        let failed = queue.take_passphrase_answer(&Err(Refusal::Failed)).expect("the host waits");
+        assert_eq!(failed.bytes(), b"err the safe could not be opened\r\n");
+        queue.begin_wait();
+        queue.note_hang_up();
+        assert!(queue.take_passphrase_answer(&Ok(())).is_none());
     }
 }

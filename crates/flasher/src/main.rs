@@ -118,7 +118,7 @@ enum Task {
     Visibility,
     /// Run a console command on a running R1
     ///
-    /// `r1 sh cat /proc/cmdline` runs one; `r1 sh -` runs one per line of standard input over one connection; `r1 sh clock` sets the R1's clocks to this computer's.
+    /// `r1 sh cat /proc/cmdline` runs one; `r1 sh -` runs one per line of standard input over one connection; `r1 sh clock` sets the R1's clocks to this computer's; `r1 sh passphrase` asks for the safe's passphrase, not shown, and hands it to the safe's window.
     Sh {
         /// A verb and its arguments, or - for one command per line of standard input
         #[arg(required = true, trailing_var_arg = true)]
@@ -227,6 +227,10 @@ fn run(task: Task, choice: &link::Choice) -> Result<()> {
             enable_extras,
         ),
         Task::Visibility => visibility::check_workspace(),
+        Task::Sh { command } if command == [remote::PASSPHRASE] => {
+            let command = remote::ask_passphrase()?;
+            remote::send_or_run(&mut console()?, &command)
+        }
         Task::Sh { command } if command == [remote::BATCH_ARGUMENT] => remote::run_batch(&mut console()?),
         Task::Sh { command } => {
             let command = remote::command(&command.join(" "))?;

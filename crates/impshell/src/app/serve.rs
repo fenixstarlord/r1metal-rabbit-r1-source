@@ -199,6 +199,9 @@ impl App {
         let report = self.parts.storage.latest();
         if let Some(progress) = &report.progress {
             self.cycle.note_change(self.ui.set_progress(progress, now));
+            if let Some(outcome) = self.ui.take_passphrase_answer() {
+                pass.add_power(self.host.answer_passphrase(outcome, &mut self.ui, self.parts.modem.is_usable()));
+            }
         }
         if let Some((number, change)) = report.change {
             self.cycle.note_change(self.ui.take_safe_change(number, change, now));

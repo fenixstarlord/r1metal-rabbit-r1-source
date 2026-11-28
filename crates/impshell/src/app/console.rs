@@ -12,6 +12,7 @@ use r1_funcore::hw::power::Power;
 use r1_funcore::input::Event;
 use r1_funcore::input::pose::Pose;
 use r1_funcore::net::wireguard::config::Config;
+use r1_funcore::storage::safe::Refusal as SafeRefusal;
 use r1_funcore::ui::Ui;
 
 #[derive(Default)]
@@ -125,6 +126,14 @@ fn execute(
         Command::Attach(is_on) => requests.attach = Some(is_on),
         Command::At(text) => requests.at.push(text),
         #[cfg(feature = "debug-shell")]
+        Command::Passphrase(passphrase) => match ui.take_passphrase(passphrase) {
+            Ok(()) => requests.redraw = true,
+            Err(refusal) => {
+                reply.err(refusal.to_answer_line());
+                return;
+            }
+        },
+        #[cfg(feature = "debug-shell")]
         shell_verb => {
             // The thread that draws runs none of the shell's verbs itself.
             let Some(shell) = &dispatch.shell else {
@@ -193,6 +202,20 @@ impl Host {
     ) -> Option<Power> {
         let Host { console, requests, dispatch, is_recordable } = self;
         let answer = dispatch.queue.take_keep_answer(&result);
+        let port = console.as_mut()?;
+        answer.iter().for_each(|reply| port.answer(reply));
+        run_lines(port, ui, (requests, dispatch), (*is_recordable, is_cell_usable))
+    }
+
+    // Answers the host what the passphrase handed to the safe's window came to, and runs the lines that waited behind it.
+    pub(super) fn answer_passphrase(
+        &mut self,
+        outcome: Result<(), SafeRefusal>,
+        ui: &mut Ui,
+        is_cell_usable: bool,
+    ) -> Option<Power> {
+        let Host { console, requests, dispatch, is_recordable } = self;
+        let answer = dispatch.queue.take_passphrase_answer(&outcome);
         let port = console.as_mut()?;
         answer.iter().for_each(|reply| port.answer(reply));
         run_lines(port, ui, (requests, dispatch), (*is_recordable, is_cell_usable))

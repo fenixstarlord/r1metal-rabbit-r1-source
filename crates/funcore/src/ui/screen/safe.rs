@@ -7,7 +7,7 @@ use crate::domain::scene::{CHECKING, OPEN, PASSPHRASE, SafeStep};
 use crate::hw::power::Power;
 use crate::input::Event;
 use crate::storage::progress::Progress;
-use crate::storage::safe::{ATTEMPTS, MAX_LENGTH, MIN_LENGTH, Passphrase, Refusal, Request};
+use crate::storage::safe::{ATTEMPTS, MAX_LENGTH, MIN_LENGTH, Passphrase, Refusal, Request, WindowRefusal};
 use crate::ui::Ui;
 use crate::ui::keys::Keyboard;
 use crate::ui::robot::Reaction;
@@ -59,6 +59,8 @@ pub(crate) struct Safe {
     current: Option<Passphrase>,
     is_shown: bool,
     open_ns: Option<u64>,
+    is_console_waiting: bool,
+    console_answer: Option<Result<(), Refusal>>,
 }
 
 impl Safe {
@@ -76,6 +78,19 @@ impl Safe {
             current: None,
             is_shown: false,
             open_ns: None,
+            is_console_waiting: false,
+            console_answer: None,
+        }
+    }
+
+    fn try_passphrase(&mut self, passphrase: Passphrase) {
+        self.number = self.number.wrapping_add(1);
+        self.step = Step::Trying(passphrase);
+    }
+
+    fn answer_console(&mut self, outcome: Result<(), Refusal>) {
+        if core::mem::take(&mut self.is_console_waiting) {
+            self.console_answer = Some(outcome);
         }
     }
 
@@ -133,13 +148,17 @@ impl Ui {
             Progress::Looking | Progress::Waiting => self.set_safe_wait(STARTING),
             Progress::Formatting => self.set_safe_wait(FORMATTING),
             // The passphrase opened the safe: what is typed is let go of while the safe takes in what was kept plain.
-            Progress::Encrypting => self.safe.step = Step::Waiting(ENCRYPTING),
+            Progress::Encrypting => {
+                self.safe.step = Step::Waiting(ENCRYPTING);
+                self.safe.answer_console(Ok(()));
+            }
             Progress::Shut { is_made, refused } => return self.note_safe_shut(*is_made, refused, now_ns),
             Progress::Mounted(_) | Progress::Failed(_) => {
                 (self.safe.is_shut, self.safe.failure) = (false, None);
                 self.safe.step = Step::Open;
                 self.safe.let_keys_go();
                 let is_mounted = matches!(progress, Progress::Mounted(_));
+                self.safe.answer_console(if is_mounted { Ok(()) } else { Err(Refusal::Failed) });
                 if is_mounted {
                     self.react(Reaction::Nod, now_ns);
                 }
@@ -166,6 +185,7 @@ impl Ui {
         if !matches!(self.safe.step, Step::Trying(_)) {
             return false;
         }
+        self.safe.answer_console(Err(*refusal));
         self.safe.wrong_count += u32::from(*refusal == Refusal::Wrong);
         if self.does_safe_give_up() {
             self.safe.failure = None;
@@ -228,6 +248,28 @@ impl Ui {
         self.safe.ask(if self.safe.is_made { Step::Typing } else { Step::Choosing });
     }
 
+    /// Hands the made safe's window a passphrase as if typed and ended there, or says why it takes none.
+    pub fn take_passphrase(&mut self, passphrase: Passphrase) -> Result<(), WindowRefusal> {
+        if matches!(self.safe.step, Step::Typing) && !self.safe.is_changing {
+            self.safe.failure = None;
+            self.safe.try_passphrase(passphrase);
+            self.safe.is_console_waiting = true;
+            return Ok(());
+        }
+        Err(match self.safe.step {
+            Step::Typing => WindowRefusal::Changing,
+            Step::Choosing | Step::Repeating(_) => WindowRefusal::Choosing,
+            Step::Trying(_) => WindowRefusal::Trying,
+            Step::Open | Step::Changed => WindowRefusal::Open,
+            Step::Waiting(_) => WindowRefusal::NotAsking,
+        })
+    }
+
+    /// Takes the answer to a passphrase the console handed the window; none before the safe tells.
+    pub fn take_passphrase_answer(&mut self) -> Option<Result<(), Refusal>> {
+        self.safe.console_answer.take()
+    }
+
     /// The number of the safe's pending request, with the request.
     pub fn safe_request(&self) -> Option<(u32, Request<'_>)> {
         let Step::Trying(passphrase) = &self.safe.step else {
@@ -287,19 +329,15 @@ impl Ui {
     pub(super) fn enter_passphrase(&mut self) {
         let entry = Passphrase::from(self.safe.keys.take_text());
         self.safe.failure = None;
-        let try_passphrase = |safe: &mut Safe, passphrase: Passphrase| {
-            safe.number = safe.number.wrapping_add(1);
-            safe.step = Step::Trying(passphrase);
-        };
         match core::mem::replace(&mut self.safe.step, Step::Open) {
             Step::Typing if self.safe.is_changing => {
                 self.safe.current = Some(entry);
                 self.safe.window.name = NEW;
                 self.safe.ask(Step::Choosing);
             }
-            Step::Typing => try_passphrase(&mut self.safe, entry),
+            Step::Typing => self.safe.try_passphrase(entry),
             Step::Choosing => self.safe.ask(Step::Repeating(entry)),
-            Step::Repeating(first) if first == entry => try_passphrase(&mut self.safe, entry),
+            Step::Repeating(first) if first == entry => self.safe.try_passphrase(entry),
             Step::Repeating(_) => {
                 self.safe.failure = Some(DIFFERENT);
                 self.safe.ask(Step::Choosing);

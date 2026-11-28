@@ -45,7 +45,7 @@ At every start, once the partition is mounted, the storage thread:
 
 1. Takes away a `.r1metal.new` that a start cut short left, and asks for the free blocks to be handed back to the medium (`safe: what a start cut short left is gone`).
 2. Reads the key files and tells whether a passphrase is set (`safe::to_source`, `Source::is_made`, `Progress::Shut { is_made }`, `safe: shut` or `safe: not made`): one is where a key file reads or `.r1metal` is encrypted under a policy of version 2. A key file that holds no sealed key is told in the log and passed over (`safe: .r1metal.key2 holds no sealed key`).
-3. Waits for the passphrase the safe's window hands over (`Storage::ask_safe`; [Interface](../app/interface.md#the-passphrase)).
+3. Waits for the passphrase the safe's window hands over (`Storage::ask_safe`; the window's keys, or the console's `passphrase` in a debug-shell build, [Console](console.md#debug-shell); [Interface](../app/interface.md#the-passphrase)).
 4. **The key** (`take_key`), by what it found (`safe::Source`):
 
    | Found | The key |

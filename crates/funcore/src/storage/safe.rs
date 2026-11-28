@@ -385,12 +385,69 @@ impl Refusal {
             Refusal::Failed => None,
         }
     }
+
+    /// The answer to the console whose passphrase the safe refused.
+    pub(crate) const fn to_answer_line(self) -> &'static str {
+        match self {
+            Refusal::Wrong => "wrong passphrase",
+            Refusal::Failed => "the safe could not be opened",
+        }
+    }
+}
+
+/// Why the safe's window takes no passphrase from the console.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum WindowRefusal {
+    Choosing,
+    Changing,
+    Open,
+    Trying,
+    NotAsking,
+}
+
+impl WindowRefusal {
+    /// The answer to the console whose passphrase the window does not take.
+    pub const fn to_answer_line(self) -> &'static str {
+        match self {
+            WindowRefusal::Choosing => "choosing a passphrase stays on the device",
+            WindowRefusal::Changing => "changing a passphrase stays on the device",
+            WindowRefusal::Open => "the safe is open",
+            WindowRefusal::Trying => "the passphrase is being tried",
+            WindowRefusal::NotAsking => "the safe is not asking for a passphrase",
+        }
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use alloc::collections::BTreeMap;
+
+    #[test]
+    fn refusals_are_answered() {
+        assert_eq!(
+            [Refusal::Wrong.to_answer_line(), Refusal::Failed.to_answer_line()],
+            ["wrong passphrase", "the safe could not be opened"],
+            "a passphrase the safe refused is answered with why"
+        );
+        assert_eq!(
+            [
+                WindowRefusal::Choosing.to_answer_line(),
+                WindowRefusal::Changing.to_answer_line(),
+                WindowRefusal::Open.to_answer_line(),
+                WindowRefusal::Trying.to_answer_line(),
+                WindowRefusal::NotAsking.to_answer_line(),
+            ],
+            [
+                "choosing a passphrase stays on the device",
+                "changing a passphrase stays on the device",
+                "the safe is open",
+                "the passphrase is being tried",
+                "the safe is not asking for a passphrase",
+            ],
+            "a window that takes no passphrase is answered with why"
+        );
+    }
 
     type Entry = (&'static str, Kind, &'static [u8]);
 
