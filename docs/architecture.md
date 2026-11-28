@@ -186,7 +186,7 @@ A kept file is a directory and a name: the name a `pub const` of the funcore mod
 |---|---|
 | funcore below `ui` (`base` to `domain`) | host tests in a `#[cfg(test)]` module of the code's own module (`mod tests`, or `tests.rs` beside it), of every decision, format, protocol and state machine |
 | a kept file's format | its round-trip test ([Kept files](#kept-files)), and `tests/fixtures/`: files as earlier firmware wrote them, read and written back byte for byte |
-| funcore's `ui` | the shot renders, never a test: `examples/shot.rs` keeps its own data and renders screens to PNG files to look at, and no test reads them. No test drives a `Ui`, a screen, an element or input; only a pure function that turns values into a screen's text has one beside it (`pokedex::to_text`, `memos::to_brief_name`) |
+| funcore's `ui` | the shot renders, never a test: `examples/shot/` keeps its own data and renders screens to PNG files to look at, and no test reads them. No test drives a `Ui`, a screen, an element or input; only a pure function that turns values into a screen's text has one beside it (`pokedex::to_text`, `memos::to_brief_name`) |
 | impshell | tests of the world alone, as `tests/boundaries.rs` holds them ([The law](#the-law)): the network through `net::served`, a wait on one part's flag through `Epoll::with_fd` |
 | r1-image, r1-flasher | host tests beside the code |
 | the kernel | none; `boundaries.rs` holds its tracked files to patches and configuration |

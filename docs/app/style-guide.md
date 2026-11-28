@@ -1,6 +1,6 @@
 # Style guide
 
-Rules for every screen. A screen that breaks one is a bug. `examples/shot.rs` renders the screens its `SCREENS` names in every theme (`shot themes`) and films one screen with its other verbs; the passphrase's window has no render, and the debug screen one in Stage alone. Check a new screen, icon or animation against this page in its renders, then judge it on the device. What each screen does is in [Interface](interface.md) and [Camera](camera.md).
+Rules for every screen. A screen that breaks one is a bug. `examples/shot/` renders the screens its `SCREENS` names in every theme (`shot themes`) and films one screen with its other verbs; the passphrase's window has no render, and the debug screen one in Stage alone. Check a new screen, icon or animation against this page in its renders, then judge it on the device. What each screen does is in [Interface](interface.md) and [Camera](camera.md).
 
 ## 1. Priorities
 

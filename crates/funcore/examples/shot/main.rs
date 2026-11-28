@@ -2,6 +2,8 @@
 // Screens are set up by the interface's setters for what they set, whether or not each says the screen changed.
 #![allow(unused_must_use)]
 
+mod live;
+
 use r1_funcore::base::pixel::PixelFormat;
 use r1_funcore::base::time::{NANOS_PER_MS, NANOS_PER_SECOND};
 use r1_funcore::cell::modem::Status as ModemStatus;
@@ -379,8 +381,8 @@ const COST_DELAY_NS: u64 = 150_000_000;
 const LEDGER: &str = "2026-10 15 6390 15360 6585 632580 3 240 352380 18000 3 2100 2 70000 1 50000 2 30000 12 40000 5 50000 4 900 1 800 1 6000 1 5000 2 400 3 3000 2 4000\n2026-09 39 16614 39936 17121 916188 0 0 916188 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0\n";
 const THIS_MONTH: (u32, u8) = (2026, 10);
 const PIXEL_BLOCK: usize = 8;
-const USAGE: &str = "usage: shot debug OUT.png | shot themes FOLDER | shot turned FOLDER DEGREES | shot motion FOLDER STEP_MS FRAMES | shot icons OUT.png FILE.svg... | shot strip OUT.png FROM_MS STEP_MS FRAMES [MS:EVENT]... | shot roll OUT.png pictures|videos COUNT FROM_MS STEP_MS FRAMES [MS:EVENT]... | shot finder OUT.png FROM_MS STEP_MS FRAMES [MS:EVENT]... | shot wifi OUT.png COUNT FROM_MS STEP_MS FRAMES [MS:EVENT]... | shot cost OUT.png FROM_MS STEP_MS FRAMES [MS:EVENT]... | shot clock OUT.png FROM_MS STEP_MS FRAMES [MS:EVENT]... | shot notes OUT.png FROM_MS STEP_MS FRAMES [MS:EVENT]... | shot news OUT.png FILE.md FROM_MS STEP_MS FRAMES [MS:EVENT]... | shot talk OUT.png FROM_MS STEP_MS FRAMES [MS:EVENT]... | shot robot OUT.png FROM_MS SECONDS | shot gesture OUT.png NUMBER EVERY [mirrored] | shot budget FROM_MS SECONDS STIR_S | shot summary OUT.pdf FILE.md NAME [SECONDS]\n\
-                     events: up, down (wheel), press, release (button), touch:X:Y, lift, plug, unplug, low (battery), wake, pickup and tilt:DEGREES (the accelerometer's), of the pixel cam joined, reached, sent, answered, kept, refused, of the camera taken, merging, finishing, developed and art, and of the asking for the time set, notime; the times of a roll, of the photo viewfinder, of the list of networks, of the cost, of the clock's screen, of the notes, of the news and of the translator count from when it has opened; a summary with SECONDS is a note's, one without a conversation's; what is filmed from FROM_MS stands in the theme SHOT_THEME names, stage, dial, deck, terminal, companion or rail, Stage where it names none, each frame shrunk by SHOT_SHRINK, 2 where it names none";
+const USAGE: &str = "usage: shot debug OUT.png | shot themes FOLDER | shot turned FOLDER DEGREES | shot motion FOLDER STEP_MS FRAMES | shot icons OUT.png FILE.svg... | shot strip OUT.png FROM_MS STEP_MS FRAMES [MS:EVENT]... | shot roll OUT.png pictures|videos COUNT FROM_MS STEP_MS FRAMES [MS:EVENT]... | shot finder OUT.png FROM_MS STEP_MS FRAMES [MS:EVENT]... | shot wifi OUT.png COUNT FROM_MS STEP_MS FRAMES [MS:EVENT]... | shot cost OUT.png FROM_MS STEP_MS FRAMES [MS:EVENT]... | shot clock OUT.png FROM_MS STEP_MS FRAMES [MS:EVENT]... | shot notes OUT.png FROM_MS STEP_MS FRAMES [MS:EVENT]... | shot news OUT.png FILE.md FROM_MS STEP_MS FRAMES [MS:EVENT]... | shot talk OUT.png FROM_MS STEP_MS FRAMES [MS:EVENT]... | shot robot OUT.png FROM_MS SECONDS | shot gesture OUT.png NUMBER EVERY [mirrored] | shot budget FROM_MS SECONDS STIR_S | shot summary OUT.pdf FILE.md NAME [SECONDS] | shot live [PORT]\n\
+                     events: up, down (wheel), press, release (button), touch:X:Y, lift, plug, unplug, low (battery), wake, pickup and tilt:DEGREES (the accelerometer's), offset:MINUTES (the clock's from UTC), of the pixel cam joined, reached, sent, answered, kept, refused, of the camera taken, merging, finishing, developed and art, and of the asking for the time set, notime; the times of a roll, of the photo viewfinder, of the list of networks, of the cost, of the clock's screen, of the notes, of the news and of the translator count from when it has opened; a summary with SECONDS is a note's, one without a conversation's; what is filmed from FROM_MS stands in the theme SHOT_THEME names, stage, dial, deck, terminal, companion or rail, Stage where it names none, each frame shrunk by SHOT_SHRINK, 2 where it names none; live runs the interface in that theme with every part faked, at http://127.0.0.1:PORT/ (8480 where none is given), whose page sends these events";
 
 struct Canvas {
     width: usize,
@@ -460,16 +462,16 @@ fn icons(out: &str, files: &[&str]) {
     sheet.save(out);
 }
 
-fn event(word: &str) -> Event {
+fn event(word: &str) -> Option<Event> {
     let fields: Vec<&str> = word.split(':').collect();
     match fields[..] {
-        ["up"] => Event::Wheel(-1),
-        ["down"] => Event::Wheel(1),
-        ["press"] => Event::PttDown,
-        ["release"] => Event::PttUp,
-        ["touch", x, y] => Event::TouchAt { x: x.parse().unwrap(), y: y.parse().unwrap() },
-        ["lift"] => Event::TouchUp,
-        _ => panic!("unknown event {word:?}\n{USAGE}"),
+        ["up"] => Some(Event::Wheel(-1)),
+        ["down"] => Some(Event::Wheel(1)),
+        ["press"] => Some(Event::PttDown),
+        ["release"] => Some(Event::PttUp),
+        ["touch", x, y] => Some(Event::TouchAt { x: x.parse().ok()?, y: y.parse().ok()? }),
+        ["lift"] => Some(Event::TouchUp),
+        _ => None,
     }
 }
 
@@ -479,6 +481,7 @@ enum Cue {
     Wake,
     Lift,
     Tilt(i32),
+    Offset(i16),
     Draw(Stage),
     Keep,
     Refuse,
@@ -489,8 +492,8 @@ enum Cue {
     Time(bool),
 }
 
-fn cue(word: &str) -> Cue {
-    match word {
+fn cue(word: &str) -> Option<Cue> {
+    let cue = match word {
         "plug" => Cue::Battery(SAMPLE_LEVEL, Supply::Charging),
         "unplug" => Cue::Battery(SAMPLE_LEVEL, Supply::Battery),
         "low" => Cue::Battery(SAMPLE_LOW, Supply::Battery),
@@ -510,10 +513,12 @@ fn cue(word: &str) -> Cue {
         "set" => Cue::Time(true),
         "notime" => Cue::Time(false),
         _ => match word.split_once(':') {
-            Some(("tilt", degrees)) => Cue::Tilt(degrees.parse().unwrap_or_else(|_| panic!("{word:?}\n{USAGE}"))),
-            _ => Cue::Input(event(word)),
+            Some(("tilt", degrees)) => Cue::Tilt(degrees.parse().ok()?),
+            Some(("offset", minutes)) => Cue::Offset(minutes.parse().ok()?),
+            _ => Cue::Input(event(word)?),
         },
-    }
+    };
+    Some(cue)
 }
 
 impl Cue {
@@ -527,6 +532,7 @@ impl Cue {
                 let (x, y) = gravity(degrees);
                 ui.set_tilt(x, y);
             }
+            Cue::Offset(minutes) => drop(ui.set_offset(minutes)),
             Cue::Draw(stage) => drop(ui.set_drawing(Some(Progress { stage, since_ns: at }))),
             Cue::Keep => {
                 ui.set_drawing(None);
@@ -668,7 +674,8 @@ fn film(
         .iter()
         .map(|entry| {
             let (at, word) = entry.split_once(':').unwrap_or_else(|| panic!("{entry:?} is not MS:EVENT\n{USAGE}"));
-            (start + at.parse::<u64>().unwrap() * NANOS_PER_MS, cue(word))
+            let cue = cue(word).unwrap_or_else(|| panic!("unknown event {word:?}\n{USAGE}"));
+            (start + at.parse::<u64>().unwrap() * NANOS_PER_MS, cue)
         })
         .collect();
     script.sort_by_key(|(at, _)| *at);
@@ -700,9 +707,12 @@ fn film(
     sheet.save(out);
 }
 
+fn chosen_theme() -> Theme {
+    std::env::var(THEME_VARIABLE).ok().and_then(|word| Theme::parse(&word)).unwrap_or(Theme::Stage)
+}
+
 fn new_ui() -> Ui {
-    let theme = std::env::var(THEME_VARIABLE).ok().and_then(|word| Theme::parse(&word)).unwrap_or(Theme::Stage);
-    let mut ui = themed_ui(theme);
+    let mut ui = themed_ui(chosen_theme());
     ui.set_time(SAMPLE_TIME);
     ui.set_battery(Some(SAMPLE_LEVEL), Supply::Charging, 0);
     ui
@@ -1560,6 +1570,8 @@ fn main() {
         ["clock", out, from_ms, step_ms, frames, ref script @ ..] => {
             clock(out, timing(from_ms, step_ms, frames), script)
         }
+        ["live"] => live::live(live::PORT),
+        ["live", port] => live::live(port.parse().unwrap_or_else(|_| panic!("{port:?} is not a port\n{USAGE}"))),
         _ => {
             eprintln!("{USAGE}");
             std::process::exit(2);

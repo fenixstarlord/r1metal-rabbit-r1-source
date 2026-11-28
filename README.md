@@ -125,6 +125,7 @@ cargo test -p r1-impshell -- --ignored live_site_answers --nocapture   # ask Pok
 cargo test -p r1-impshell -- --ignored live_pages_read --nocapture     # fetch two pages over the host's network with impshell's code and read each out of its HTML as the browser does
 cargo test -p r1-impshell -- --ignored service_caches_turns_12_hours --nocapture   # three turns of the conversation with OpenAI over the host's network, the key in OPENAI_API_KEY: none sent ahead, every cache write for 12 hours, read on the same socket and a new one
 cargo run -p r1-funcore --example shot -- debug out/debug.png     # render a screen to a PNG on the host (out/ is git-ignored)
+cargo run -p r1-funcore --release --example shot -- live          # run the interface on the host with its parts faked, at http://127.0.0.1:8480/
 scripts/fetchicons.sh                                             # download every icon of Material Symbols Rounded and the older Material Icons Round from Google again
 scripts/fetchglyphs.sh                                            # take what Spleen lacks from GNU Unifont and the emoji from Noto Emoji again
 ```

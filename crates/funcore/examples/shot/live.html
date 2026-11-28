@@ -1,0 +1,158 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>shot live</title>
+<style>
+  :root { color-scheme: dark; --ground: #111; --panel: #1c1c1c; --line: #333; --text: #ddd; --dim: #888; --accent: #f60; }
+  * { box-sizing: border-box; }
+  body { margin: 0; min-height: 100vh; background: var(--ground); color: var(--text);
+         font: 14px/1.4 ui-monospace, SFMono-Regular, Menlo, monospace;
+         display: flex; flex-wrap: wrap; gap: 24px; align-items: flex-start; justify-content: center; padding: 24px 16px; }
+  .device { background: var(--accent); border-radius: 28px; padding: 22px; box-shadow: 0 8px 30px #0008; }
+  canvas { display: block; width: min(480px, calc(100vw - 76px)); aspect-ratio: 480 / 640; height: auto;
+           background: #000; border-radius: 6px; image-rendering: pixelated; touch-action: none; cursor: crosshair; }
+  .panel { width: 280px; max-width: 100%; display: flex; flex-direction: column; gap: 12px; }
+  .row { display: flex; gap: 8px; flex-wrap: wrap; }
+  button { flex: 1; min-width: 72px; padding: 10px 8px; border: 1px solid var(--line); border-radius: 8px;
+           background: var(--panel); color: var(--text); font: inherit; cursor: pointer; user-select: none; }
+  button:active, button.held { background: var(--accent); color: #000; border-color: var(--accent); }
+  .ptt { padding: 18px 8px; }
+  h2 { font-size: 12px; font-weight: normal; color: var(--dim); margin: 8px 0 0; text-transform: uppercase; letter-spacing: .08em; }
+  kbd { border: 1px solid var(--line); border-bottom-width: 2px; border-radius: 4px; padding: 0 5px; }
+  ul { margin: 0; padding-left: 18px; color: var(--dim); }
+  #status { color: var(--dim); }
+  #status.down { color: var(--accent); }
+</style>
+</head>
+<body>
+<div class="device"><canvas id="screen" width="480" height="640"></canvas></div>
+<div class="panel">
+  <div id="status">connecting</div>
+  <h2>Wheel</h2>
+  <div class="row"><button data-cue="up">up</button><button data-cue="down">down</button></div>
+  <h2>Button</h2>
+  <div class="row"><button class="ptt" id="ptt">hold to talk / click</button></div>
+  <h2>Battery</h2>
+  <div class="row"><button data-cue="plug">plug</button><button data-cue="unplug">unplug</button><button data-cue="low">low</button></div>
+  <h2>Keys</h2>
+  <ul>
+    <li><kbd>↑</kbd> <kbd>↓</kbd> or the scroll wheel: the wheel</li>
+    <li><kbd>space</kbd>: the button, held as long as the key</li>
+    <li>mouse on the screen: a finger (drag to swipe)</li>
+    <li><kbd>p</kbd> plug, <kbd>u</kbd> unplug, <kbd>l</kbd> low battery</li>
+  </ul>
+  <h2>Faked</h2>
+  <ul>
+    <li>every part of the device: no network, speech, camera or files</li>
+    <li>a rebuild needs a restart of <code>shot live</code>; this page reconnects by itself</li>
+  </ul>
+</div>
+<script>
+const canvas = document.getElementById("screen");
+const context = canvas.getContext("2d");
+const image = context.createImageData(canvas.width, canvas.height);
+const status = document.getElementById("status");
+const WHEEL_STEP = 40;
+
+// Cues go one after another, so that a press never overtakes its release.
+let queue = Promise.resolve();
+function send(word) {
+  queue = queue.then(() => fetch("/cue", { method: "POST", body: word }).catch(() => {}));
+}
+
+async function frames() {
+  let after = 0;
+  let isLinked = false;
+  for (;;) {
+    try {
+      const answer = await fetch("/frame?after=" + after, { cache: "no-store" });
+      // A simulator started anew learns the browser's local time, as the device shows the owner's.
+      if (!isLinked) send("offset:" + -new Date().getTimezoneOffset());
+      isLinked = true;
+      after = Number(answer.headers.get("X-Frame")) || 0;
+      const bytes = new Uint8Array(await answer.arrayBuffer());
+      if (bytes.length === image.data.length) {
+        image.data.set(bytes);
+        context.putImageData(image, 0, 0);
+      }
+      status.textContent = "live, frame " + after;
+      status.className = "";
+    } catch {
+      isLinked = false;
+      status.textContent = "waiting for shot live to start";
+      status.className = "down";
+      await new Promise((done) => setTimeout(done, 500));
+    }
+  }
+}
+
+function place(event) {
+  const box = canvas.getBoundingClientRect();
+  const x = Math.round((event.clientX - box.left) * canvas.width / box.width);
+  const y = Math.round((event.clientY - box.top) * canvas.height / box.height);
+  return "touch:" + Math.max(0, Math.min(canvas.width - 1, x)) + ":" + Math.max(0, Math.min(canvas.height - 1, y));
+}
+
+let isTouching = false;
+let lastTouch = null;
+canvas.addEventListener("pointerdown", (event) => {
+  isTouching = true;
+  canvas.setPointerCapture(event.pointerId);
+  lastTouch = place(event);
+  send(lastTouch);
+});
+canvas.addEventListener("pointermove", (event) => {
+  if (!isTouching) return;
+  const touch = place(event);
+  if (touch !== lastTouch) { lastTouch = touch; send(touch); }
+});
+for (const end of ["pointerup", "pointercancel"]) {
+  canvas.addEventListener(end, () => {
+    if (!isTouching) return;
+    isTouching = false;
+    send("lift");
+  });
+}
+
+let wheel = 0;
+canvas.addEventListener("wheel", (event) => {
+  event.preventDefault();
+  wheel += event.deltaY;
+  while (Math.abs(wheel) >= WHEEL_STEP) {
+    send(wheel > 0 ? "down" : "up");
+    wheel -= Math.sign(wheel) * WHEEL_STEP;
+  }
+}, { passive: false });
+
+const ptt = document.getElementById("ptt");
+let isHeld = false;
+function hold(isDown) {
+  if (isDown === isHeld) return;
+  isHeld = isDown;
+  ptt.classList.toggle("held", isDown);
+  send(isDown ? "press" : "release");
+}
+ptt.addEventListener("pointerdown", () => hold(true));
+for (const end of ["pointerup", "pointerleave", "pointercancel"]) ptt.addEventListener(end, () => hold(false));
+
+for (const button of document.querySelectorAll("[data-cue]")) {
+  button.addEventListener("click", () => send(button.dataset.cue));
+}
+
+const KEYS = { ArrowUp: "up", ArrowDown: "down", p: "plug", u: "unplug", l: "low" };
+document.addEventListener("keydown", (event) => {
+  if (event.key === " ") { event.preventDefault(); if (!event.repeat) hold(true); return; }
+  const word = KEYS[event.key];
+  if (word) { event.preventDefault(); send(word); }
+});
+document.addEventListener("keyup", (event) => {
+  if (event.key === " ") { event.preventDefault(); hold(false); }
+});
+window.addEventListener("blur", () => hold(false));
+
+frames();
+</script>
+</body>
+</html>
