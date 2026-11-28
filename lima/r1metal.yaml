@@ -19,7 +19,7 @@ containerd:
   user: false
 
 # The kernel's trees and target/ lie on the VM's own disk, at their places in the workspace: the kernel's source holds names that differ only in case, which macOS's file system takes for one.
-# The host tools are the ones setupcodebase.sh asks for on Linux, installed once.
+# The host tools are the ones setupcodebase.sh asks for on Linux, and those the gates' ignored tests run, installed once.
 provision:
 - mode: system
   script: |
@@ -34,6 +34,7 @@ provision:
       export DEBIAN_FRONTEND=noninteractive
       apt-get update
       apt-get install -y --no-install-recommends \
-        git curl ca-certificates tar unzip zstd make gcc libc6-dev bc bison flex perl gzip gawk diffutils libssl-dev rustup
+        git curl ca-certificates tar unzip zstd make gcc libc6-dev bc bison flex perl gzip gawk diffutils libssl-dev rustup \
+        ffmpeg poppler-utils librsvg2-bin qrencode zbar-tools mkbootimg android-sdk-libsparse-utils lz4 python3
       touch /var/lib/r1metal/provisioned
     fi
