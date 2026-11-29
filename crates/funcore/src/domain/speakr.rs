@@ -1,23 +1,23 @@
 //! The Speakr service behind the device's own tunnel: the token it is asked with, a note's upload, its status and a check.
 
 use crate::base::code::hex;
-use crate::base::json::{number_at, text_at, unescape};
+use crate::base::json::{number_at, text_at, unescape, value_at};
 use crate::base::lines::last_value;
 use crate::base::time::Moment;
 use crate::base::time::stamp::parse_stamp;
 use crate::codec::http::{
-    CLOSE, FORBIDDEN, GET, OK, POST, UNAUTHORIZED, USER_AGENT, write_request, write_request_head,
+    CLOSE, FORBIDDEN, GET, NOT_FOUND, OK, POST, UNAUTHORIZED, USER_AGENT, write_request, write_request_head,
 };
 use crate::domain::paper::names::sound_file;
 use crate::domain::service::{self, NO_ANSWER, NO_REQUEST, NO_TUNNEL};
-use crate::domain::tunnel::Name;
+use crate::domain::tunnel::{Name, Standing};
 use crate::openai::fault::Fault;
 use crate::openai::key::to_bearer;
 use alloc::collections::VecDeque;
 use alloc::format;
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
-use core::net::SocketAddrV4;
+use core::net::{Ipv4Addr, SocketAddrV4};
 use core::time::Duration;
 
 /// No upload of a note is kept.
@@ -25,6 +25,7 @@ pub const NO_UPLOAD: &str = "no upload is kept";
 const UPLOAD: &str = "/api/v1/recordings/upload";
 const RECORDING: &str = "/api/v1/recordings";
 const STATUS: &str = "/status";
+const SUMMARY: &str = "/summary";
 const USERS_ME: &str = "/api/v1/users/me";
 const JSON: &str = "application/json";
 const AUDIO: &str = "audio/mp4";
@@ -37,6 +38,12 @@ pub const BOUNDARY_BYTES: usize = 16;
 
 /// How long a request waits for the Speakr tunnel to carry it.
 pub const CARRY_WAIT: Duration = Duration::from_secs(20);
+
+// How long the Speakr tunnel stays wanted after the last request that wanted it.
+const LINGER: Duration = Duration::from_secs(5);
+
+/// Why a note keeps no summary.
+pub const NO_SUMMARY: &str = "the service has none";
 
 // How often a note's status is asked again while its list shows.
 const STATUS_EVERY: Duration = Duration::from_secs(30);
@@ -273,12 +280,28 @@ pub fn kept_file(stem: &str) -> String {
     crate::domain::paper::names::speakr_file(stem)
 }
 
-/// What a note's kept upload holds: Speakr's id, the status the upload answered and the sound's length.
+/// The file of a note's summary, in the note's folder.
+pub fn summary_file(stem: &str) -> String {
+    crate::domain::paper::names::summary_file(stem)
+}
+
+/// The note's summary file from Speakr's Markdown, in the format a summary is kept in.
+pub fn to_summary_file(stem: &str, kept: &Kept, summary: &str) -> String {
+    crate::domain::paper::sheet::to_speakr_summary_file(stem, kept.seconds.unwrap_or(0), summary)
+}
+
+/// The summary's first line, as the console answers it.
+pub fn to_summary_answer(summary: &str) -> String {
+    summary.lines().find(|line| !line.trim().is_empty()).unwrap_or_default().trim().to_string()
+}
+
+/// What a note's kept upload holds: Speakr's id, the status the upload answered, the sound's length and whether Speakr had no summary.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct Kept {
     pub id: u64,
     pub(super) status: String,
     pub(super) seconds: Option<u64>,
+    pub(super) summary_none: bool,
 }
 
 impl Kept {
@@ -287,18 +310,29 @@ impl Kept {
         Kept { status, ..self }
     }
 
+    /// The kept upload with no summary kept, so that none is asked again.
+    pub fn with_summary_none(self) -> Kept {
+        Kept { summary_none: true, ..self }
+    }
+
     // True once Speakr will not change the status any more.
     fn is_settled(&self) -> bool {
         matches!(self.status.as_str(), COMPLETED | FAILED)
     }
+
+    // True once Speakr has the note's transcript.
+    fn is_completed(&self) -> bool {
+        self.status == COMPLETED
+    }
 }
 
-/// The kept upload's text: its id, status and length, one line each where it is known.
+/// The kept upload's text: its id, status and length, one line each where it is known, and `summary none` where Speakr had none.
 pub fn to_kept_text(upload: &Kept) -> String {
     let status: String =
         upload.status.chars().map(|character| if character.is_control() { ' ' } else { character }).collect();
     let seconds = upload.seconds.map(|seconds| format!("seconds {seconds}\n")).unwrap_or_default();
-    format!("id {}\nstatus {}\n{seconds}", upload.id, status.trim())
+    let summary = if upload.summary_none { "summary none\n" } else { "" };
+    format!("id {}\nstatus {}\n{seconds}{summary}", upload.id, status.trim())
 }
 
 /// The kept upload of a text, none where no line reads.
@@ -309,7 +343,9 @@ pub fn parse_kept(text: &str) -> Option<Kept> {
         (!status.is_empty() && !status.chars().any(char::is_control)).then_some(status)
     })?;
     let seconds = last_value(text, "seconds", |word| word.trim().parse::<u64>().ok());
-    Some(Kept { id, status: status.to_string(), seconds })
+    let summary_none =
+        last_value(text, "summary", |word| Some(word.trim().eq_ignore_ascii_case("none"))).unwrap_or(false);
+    Some(Kept { id, status: status.to_string(), seconds, summary_none })
 }
 
 // What the list says of a note: whether Speakr has it and how far it got.
@@ -348,6 +384,11 @@ pub fn to_status_failed_line(stem: &str, reason: &str) -> String {
     format!("speakr: {stem}: the status is not read: {reason}")
 }
 
+/// The log line of a note's summary that came to none.
+pub fn to_no_summary_line(stem: &str, reason: &str) -> String {
+    format!("speakr: {stem}: no summary: {reason}")
+}
+
 /// The request of a kept upload's status.
 pub fn to_status_request(address: SocketAddrV4, token: &str, id: u64) -> Option<Vec<u8>> {
     let path = format!("{RECORDING}/{id}{STATUS}");
@@ -371,6 +412,38 @@ pub fn read_status(status: u16, body: &[u8]) -> Result<String, String> {
         }
         UNAUTHORIZED => Err("the token is refused".to_string()),
         FORBIDDEN => Err("the token lacks the read scope".to_string()),
+        other => Err(format!("the service did not answer: status {other}")),
+    }
+}
+
+/// The request of a kept upload's summary.
+pub fn to_summary_request(address: SocketAddrV4, token: &str, id: u64) -> Option<Vec<u8>> {
+    let path = format!("{RECORDING}/{id}{SUMMARY}");
+    let target = service::to_target(address, &path);
+    let bearer = to_bearer(token);
+    let headers =
+        [("User-Agent", USER_AGENT), ("Accept", JSON), ("Authorization", bearer.as_str()), ("Connection", CLOSE)];
+    write_request(GET, &target, &headers, &[])
+}
+
+/// The summary of a kept upload's answer, none where Speakr has none, or why it came to none.
+pub fn read_summary(status: u16, body: &[u8]) -> Result<Option<String>, String> {
+    match status {
+        OK => {
+            let text = core::str::from_utf8(body).map_err(|_| String::from(NO_ANSWER))?;
+            if value_at(text, &["has_summary"]) != Some("true") {
+                return Ok(None);
+            }
+            text_at(text, &["summary"])
+                .map(unescape)
+                .map(|summary| summary.trim().to_string())
+                .filter(|summary| !summary.is_empty())
+                .map(Some)
+                .ok_or_else(|| String::from(NO_ANSWER))
+        }
+        UNAUTHORIZED => Err("the token is refused".to_string()),
+        FORBIDDEN => Err("the token lacks the read scope".to_string()),
+        NOT_FOUND => Err("no such recording".to_string()),
         other => Err(format!("the service did not answer: status {other}")),
     }
 }
@@ -514,6 +587,8 @@ pub enum Order {
     Check { address: SocketAddrV4, carries: bool },
     // The address the tunnel routes, the note whose kept upload is asked about, and whether the console waits for the answer.
     Status { address: SocketAddrV4, stem: String, is_console: bool },
+    // The address the tunnel routes, the note whose summary is asked for, and whether the console waits for the answer.
+    Summary { address: SocketAddrV4, stem: String, is_console: bool },
 }
 
 /// The part's report.
@@ -527,7 +602,9 @@ pub struct Report {
     pub check: Option<Result<String, String>>,
     /// The console's answer to a status.
     pub status: Option<Result<String, String>>,
-    // Whether a note's kept upload was written.
+    /// The console's answer to a summary.
+    pub summary: Option<Result<String, String>>,
+    // Whether a note's kept upload or summary was written.
     pub(crate) note_changed: bool,
 }
 
@@ -554,21 +631,49 @@ impl Report {
         Report { status, note_changed, ..Report::default() }
     }
 
+    /// The report of a summary, answered to the console where it waits and kept to the list either way.
+    pub fn from_summary(result: Result<String, String>, is_console: bool, note_changed: bool) -> Report {
+        let summary = is_console.then_some(result);
+        Report { summary, note_changed, ..Report::default() }
+    }
+
     fn merge(self, newer: Report) -> Report {
         Report {
             has_token: newer.has_token.or(self.has_token),
             store: newer.store.or(self.store),
             check: newer.check.or(self.check),
             status: newer.status.or(self.status),
+            summary: newer.summary.or(self.summary),
             note_changed: newer.note_changed || self.note_changed,
         }
     }
 }
 
-// When each shown note's status was last asked, by stem.
+// The kind of request a note is asked for.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Ask {
+    Status,
+    Summary,
+}
+
+// When each shown note's status and summary was last asked, by stem and kind.
 #[derive(Default)]
 struct Schedule {
-    asked: Vec<(String, Duration)>,
+    asked: Vec<(String, Ask, Duration)>,
+}
+
+impl Schedule {
+    fn take(&mut self, stem: &str, ask: Ask, now: Duration) -> bool {
+        let last = self.asked.iter().find(|(asked, kind, _)| asked == stem && *kind == ask).map(|(_, _, at)| *at);
+        if last.is_some_and(|last| now < last + STATUS_EVERY) {
+            return false;
+        }
+        match self.asked.iter_mut().find(|(asked, kind, _)| asked == stem && *kind == ask) {
+            Some((_, _, at)) => *at = now,
+            None => self.asked.push((stem.to_string(), ask, now)),
+        }
+        true
+    }
 }
 
 /// The state the part's thread and the main loop share.
@@ -578,14 +683,16 @@ pub struct State {
     orders: VecDeque<Order>,
     is_working: bool,
     is_tunnelled: bool,
-    speakr_carries: bool,
+    wanted: bool,
+    wanted_at: Option<Duration>,
+    standing: Option<Standing>,
     schedule: Schedule,
 }
 
 impl Order {
     // True for an order that wants the Speakr tunnel.
     fn wants_tunnel(&self) -> bool {
-        matches!(self, Order::Check { .. } | Order::Status { .. })
+        matches!(self, Order::Check { .. } | Order::Status { .. } | Order::Summary { .. })
     }
 }
 
@@ -620,19 +727,40 @@ impl State {
         core::mem::take(&mut self.report)
     }
 
-    /// True while a check or a status waits for the Speakr tunnel.
+    /// True while a check, a status or a summary waits for the Speakr tunnel.
     pub fn wants_tunnel(&self) -> bool {
         self.is_tunnelled || self.orders.iter().any(Order::wants_tunnel)
     }
 
-    /// Takes whether the Speakr tunnel carries a request.
-    pub fn set_speakr_carries(&mut self, carries: bool) {
-        self.speakr_carries = carries;
+    /// Takes whether the tunnel is wanted now, and gives the service's address it is wished for, or none: wanted now, or within `LINGER` of the last moment it was.
+    pub fn wish_tunnel(&mut self, wanted_now: bool, address: Option<Ipv4Addr>, now: Duration) -> Option<Ipv4Addr> {
+        let Some(address) = address else {
+            self.wanted = false;
+            self.wanted_at = None;
+            return None;
+        };
+        if wanted_now {
+            self.wanted_at = Some(now);
+            self.wanted = true;
+            Some(address)
+        } else if self.wanted_at.is_some_and(|at| now < at + LINGER) {
+            self.wanted = true;
+            Some(address)
+        } else {
+            self.wanted = false;
+            self.wanted_at = None;
+            None
+        }
     }
 
-    /// Whether the Speakr tunnel carries a request, as the main loop last told.
-    pub const fn does_speakr_carry(&self) -> bool {
-        self.speakr_carries
+    /// Takes how the Speakr tunnel stands, as the main loop last heard.
+    pub fn set_tunnel_standing(&mut self, standing: Option<Standing>) {
+        self.standing = standing;
+    }
+
+    /// Whether the Speakr tunnel carries a request: it is wanted, lingering counts, and its standing carries one.
+    pub fn does_speakr_carry(&self) -> bool {
+        self.wanted && self.standing.is_some_and(Standing::carries)
     }
 
     /// True while no order waits and none is being done.
@@ -640,53 +768,52 @@ impl State {
         self.orders.is_empty() && !self.is_working
     }
 
-    /// Queues the status of each note that is due; true where any waits. The shown notes not yet `COMPLETED` or `FAILED` are asked at the list's opening and then every `STATUS_EVERY`.
-    pub fn order_statuses<'a>(
+    /// Queues each status and summary that is due; true where any waits. A shown note not yet `COMPLETED` or `FAILED` is asked at the list's opening and then every `STATUS_EVERY`; a `COMPLETED` one without a summary and not told there is none is asked its summary at the opening and after its status comes to `COMPLETED`, and again at the next round where the request failed.
+    pub fn order_due<'a>(
         &mut self,
-        notes: impl IntoIterator<Item = (&'a str, Option<&'a Kept>)>,
+        notes: impl IntoIterator<Item = (&'a str, Option<&'a Kept>, bool)>,
         is_shown: bool,
         address: Option<SocketAddrV4>,
         has_token: bool,
         now: Duration,
     ) -> bool {
-        let due = self.due_statuses(notes, is_shown && address.is_some() && has_token, now);
+        let due = self.due_asks(notes, is_shown && address.is_some() && has_token, now);
         let Some(address) = address else {
             return false;
         };
         let has_any = !due.is_empty();
-        for stem in due {
-            self.order(Order::Status { address, stem, is_console: false });
+        for (ask, stem) in due {
+            match ask {
+                Ask::Status => self.order(Order::Status { address, stem, is_console: false }),
+                Ask::Summary => self.order(Order::Summary { address, stem, is_console: false }),
+            }
         }
         has_any
     }
 
-    fn due_statuses<'a>(
+    fn due_asks<'a>(
         &mut self,
-        notes: impl IntoIterator<Item = (&'a str, Option<&'a Kept>)>,
+        notes: impl IntoIterator<Item = (&'a str, Option<&'a Kept>, bool)>,
         is_shown: bool,
         now: Duration,
-    ) -> Vec<String> {
+    ) -> Vec<(Ask, String)> {
         if !is_shown {
             self.schedule.asked.clear();
             return Vec::new();
         }
-        let notes: Vec<(&str, Option<&Kept>)> = notes.into_iter().collect();
-        self.schedule.asked.retain(|(stem, _)| notes.iter().any(|(shown, _)| shown == stem));
+        let notes: Vec<(&str, Option<&Kept>, bool)> = notes.into_iter().collect();
+        self.schedule.asked.retain(|(stem, _, _)| notes.iter().any(|(shown, _, _)| shown == stem));
         let mut due = Vec::new();
-        for (stem, kept) in notes.iter().copied() {
+        for (stem, kept, has_summary) in notes.iter().copied() {
             let Some(kept) = kept else {
                 continue;
             };
-            if kept.is_settled() {
-                continue;
+            if !kept.is_settled() && self.schedule.take(stem, Ask::Status, now) {
+                due.push((Ask::Status, stem.to_string()));
             }
-            let last = self.schedule.asked.iter().find(|(asked, _)| asked == stem).map(|(_, at)| *at);
-            if last.is_none_or(|last| now >= last + STATUS_EVERY) {
-                due.push(stem.to_string());
-                match self.schedule.asked.iter_mut().find(|(asked, _)| asked == stem) {
-                    Some((_, at)) => *at = now,
-                    None => self.schedule.asked.push((stem.to_string(), now)),
-                }
+            if kept.is_completed() && !has_summary && !kept.summary_none && self.schedule.take(stem, Ask::Summary, now)
+            {
+                due.push((Ask::Summary, stem.to_string()));
             }
         }
         due
@@ -817,37 +944,43 @@ mod tests {
 
     #[test]
     fn kept_upload_round_trip() {
-        let kept = Kept { id: 123, status: "PENDING".into(), seconds: Some(42) };
+        let kept = Kept { id: 123, status: "PENDING".into(), seconds: Some(42), summary_none: false };
         let text = to_kept_text(&kept);
         assert_eq!(text, "id 123\nstatus PENDING\nseconds 42\n");
         assert_eq!(parse_kept(&text), Some(kept.clone()));
         assert_eq!(
             parse_kept("id 123\nstatus PENDING\n"),
-            Some(Kept { id: 123, status: "PENDING".into(), seconds: None }),
+            Some(Kept { id: 123, status: "PENDING".into(), seconds: None, summary_none: false }),
             "a file written before the length still reads"
         );
         assert_eq!(
             parse_kept("id 123\nstatus PENDING\nseconds x\n"),
-            Some(Kept { id: 123, status: "PENDING".into(), seconds: None }),
+            Some(Kept { id: 123, status: "PENDING".into(), seconds: None, summary_none: false }),
             "a length that does not read is no length"
         );
         assert_eq!(parse_kept("status PENDING\n"), None, "an id is owed");
         assert_eq!(parse_kept("id x\nstatus PENDING\n"), None);
         assert_eq!(parse_kept("id 1\nstatus \n"), None);
         assert_eq!(
-            parse_kept(&to_kept_text(&Kept { id: 2, status: "a\nb".into(), seconds: None })),
-            Some(Kept { id: 2, status: "a b".into(), seconds: None })
+            parse_kept(&to_kept_text(&Kept { id: 2, status: "a\nb".into(), seconds: None, summary_none: false })),
+            Some(Kept { id: 2, status: "a b".into(), seconds: None, summary_none: false })
         );
         assert_eq!(
-            kept.with_status("COMPLETED".into()),
-            Kept { id: 123, status: "COMPLETED".into(), seconds: Some(42) },
+            kept.clone().with_status("COMPLETED".into()),
+            Kept { id: 123, status: "COMPLETED".into(), seconds: Some(42), summary_none: false },
             "the status changes and the rest stays"
         );
+        let none = kept.clone().with_summary_none();
+        assert!(none.clone().with_status("FAILED".into()).summary_none, "a status keeps the none");
+        let text = to_kept_text(&none);
+        assert_eq!(text, "id 123\nstatus PENDING\nseconds 42\nsummary none\n");
+        assert_eq!(parse_kept(&text), Some(none.clone()), "the line reads back");
+        assert_eq!(parse_kept(&to_kept_text(&kept)), Some(kept), "a file without the line still parses");
     }
 
     #[test]
     fn note_states() {
-        let kept = |status: &str| Kept { id: 1, status: status.into(), seconds: None };
+        let kept = |status: &str| Kept { id: 1, status: status.into(), seconds: None, summary_none: false };
         assert_eq!(note_state(None, false, true), NoteState::Pending);
         assert_eq!(note_state(None, true, true), NoteState::Uploading);
         for status in ["PENDING", "QUEUED", "PROCESSING", "SUMMARIZING"] {
@@ -863,33 +996,126 @@ mod tests {
 
     #[test]
     fn statuses_asked_at_opening_and_every_round() {
-        let pending = Kept { id: 1, status: "PENDING".into(), seconds: None };
-        let completed = Kept { id: 2, status: "COMPLETED".into(), seconds: None };
-        let failed = Kept { id: 3, status: "FAILED".into(), seconds: None };
+        let pending = Kept { id: 1, status: "PENDING".into(), seconds: None, summary_none: false };
+        let completed = Kept { id: 2, status: "COMPLETED".into(), seconds: None, summary_none: false };
+        let failed = Kept { id: 3, status: "FAILED".into(), seconds: None, summary_none: false };
         let notes = || {
-            [("a", Some(&pending)), ("b", Some(&completed)), ("c", Some(&failed)), ("d", None), ("e", Some(&pending))]
+            [
+                ("a", Some(&pending), false),
+                ("b", Some(&completed), false),
+                ("c", Some(&failed), false),
+                ("d", None, false),
+                ("e", Some(&pending), false),
+            ]
         };
         let now = |seconds| Duration::from_secs(seconds);
         let mut state = State::default();
-        assert_eq!(state.due_statuses(notes(), true, now(0)), ["a", "e"], "the shown notes not yet told");
-        assert_eq!(state.due_statuses(notes(), true, now(10)), Vec::<String>::new(), "not again within 30 s");
-        assert_eq!(state.due_statuses(notes(), true, now(30)), ["a", "e"], "again after 30 s");
+        let statuses = |due: Vec<(Ask, String)>| {
+            due.into_iter().filter(|(ask, _)| *ask == Ask::Status).map(|(_, stem)| stem).collect::<Vec<_>>()
+        };
+        assert_eq!(statuses(state.due_asks(notes(), true, now(0))), ["a", "e"], "the shown notes not yet told");
+        assert_eq!(statuses(state.due_asks(notes(), true, now(10))), Vec::<String>::new(), "not again within 30 s");
+        assert_eq!(statuses(state.due_asks(notes(), true, now(30))), ["a", "e"], "again after 30 s");
         assert!(
-            !state.due_statuses(notes(), true, now(31)).iter().any(|stem| stem == "b" || stem == "c"),
-            "a COMPLETED or FAILED note is never asked"
+            !state.due_asks(notes(), true, now(31)).iter().any(|(_, stem)| stem == "b" || stem == "c"),
+            "a COMPLETED or FAILED note's status is never asked"
         );
+        assert!(state.due_asks(notes(), false, now(40)).is_empty(), "nothing while the list does not show");
+        assert_eq!(statuses(state.due_asks(notes(), true, now(41))), ["a", "e"], "the opening asks every note again");
+        let fresh = Kept { id: 4, status: "QUEUED".into(), seconds: None, summary_none: false };
         assert_eq!(
-            state.due_statuses(notes(), false, now(40)),
-            Vec::<String>::new(),
-            "nothing while the list does not show"
-        );
-        assert_eq!(state.due_statuses(notes(), true, now(41)), ["a", "e"], "the opening asks every note again");
-        let fresh = Kept { id: 4, status: "QUEUED".into(), seconds: None };
-        assert_eq!(
-            state.due_statuses([("a", Some(&pending)), ("f", Some(&fresh))], true, now(42)),
+            statuses(state.due_asks([("a", Some(&pending), false), ("f", Some(&fresh), false)], true, now(42))),
             ["f"],
             "a note that comes to the list is asked at once"
         );
+    }
+
+    #[test]
+    fn summaries_asked_once_completed() {
+        let pending = Kept { id: 1, status: "PENDING".into(), seconds: None, summary_none: false };
+        let completed = Kept { id: 2, status: "COMPLETED".into(), seconds: None, summary_none: false };
+        let none = completed.clone().with_summary_none();
+        let now = |seconds| Duration::from_secs(seconds);
+        let mut state = State::default();
+        let summaries = |due: Vec<(Ask, String)>| {
+            due.into_iter().filter(|(ask, _)| *ask == Ask::Summary).map(|(_, stem)| stem).collect::<Vec<_>>()
+        };
+        assert_eq!(
+            summaries(state.due_asks([("a", Some(&pending), false)], true, now(0))),
+            Vec::<String>::new(),
+            "a note not yet complete has no summary asked"
+        );
+        assert_eq!(
+            summaries(state.due_asks([("a", Some(&completed), false)], true, now(1))),
+            ["a"],
+            "a note that comes to COMPLETED by the status asked now is asked its summary right after"
+        );
+        assert_eq!(
+            summaries(state.due_asks([("a", Some(&completed), false)], true, now(10))),
+            Vec::<String>::new(),
+            "not again within 30 s"
+        );
+        assert_eq!(
+            summaries(state.due_asks([("a", Some(&completed), true)], true, now(31))),
+            Vec::<String>::new(),
+            "not again once the summary is kept"
+        );
+        assert_eq!(
+            summaries(state.due_asks([("a", Some(&none), false)], true, now(31))),
+            Vec::<String>::new(),
+            "not again after Speakr said it has none"
+        );
+        assert_eq!(
+            summaries(state.due_asks([("a", Some(&completed), false)], true, now(31))),
+            ["a"],
+            "again at the next round after the request failed"
+        );
+        assert_eq!(
+            summaries(state.due_asks([("b", Some(&completed), false)], true, now(32))),
+            ["b"],
+            "a note already COMPLETED is asked at the opening"
+        );
+    }
+
+    #[test]
+    fn summary_requests_and_answers() {
+        let request = to_summary_request(ADDRESS, "speakr-token", 123).unwrap();
+        let text = String::from_utf8(request).unwrap();
+        assert!(text.starts_with("GET /api/v1/recordings/123/summary HTTP/1.1\r\n"));
+        assert!(text.contains("Authorization: Bearer speakr-token\r\n"));
+        assert_eq!(
+            read_summary(OK, br###"{"summary": "## Meeting Summary\n\n- one", "has_summary": true}"###),
+            Ok(Some("## Meeting Summary\n\n- one".to_string()))
+        );
+        assert_eq!(
+            read_summary(OK, br#"{"summary": "the summary failed", "has_summary": false}"#),
+            Ok(None),
+            "only has_summary true is a summary"
+        );
+        assert_eq!(read_summary(OK, b"not json"), Ok(None), "a body with no has_summary says none");
+        assert_eq!(read_summary(OK, &[0xff]), Err(NO_ANSWER.to_string()), "a body that does not read");
+        assert_eq!(
+            read_summary(OK, br#"{"has_summary": true}"#),
+            Err(NO_ANSWER.to_string()),
+            "has_summary true with no words"
+        );
+        assert_eq!(
+            [UNAUTHORIZED, FORBIDDEN, 404].map(|status| read_summary(status, &[])),
+            [
+                Err("the token is refused".to_string()),
+                Err("the token lacks the read scope".to_string()),
+                Err("no such recording".to_string()),
+            ]
+        );
+        assert_eq!(to_no_summary_line(STEM, NO_SUMMARY), format!("speakr: {STEM}: no summary: the service has none"));
+        let file = to_summary_file(
+            STEM,
+            &Kept { id: 1, status: "COMPLETED".into(), seconds: Some(42), summary_none: false },
+            "## Meeting Summary\n\n- one\n",
+        );
+        assert!(file.contains("made by Speakr from its recording."));
+        assert_eq!(crate::domain::paper::sheet::body(&file), "## Meeting Summary\n\n- one");
+        assert_eq!(to_summary_answer("\n## Meeting Summary\n\n- one"), "## Meeting Summary");
     }
 
     #[test]
@@ -982,10 +1208,13 @@ mod tests {
         state.order(Order::Forget);
         state.order(Order::Check { address: ADDRESS, carries: true });
         state.order(Order::Status { address: ADDRESS, stem: STEM.into(), is_console: true });
+        state.order(Order::Summary { address: ADDRESS, stem: STEM.into(), is_console: true });
         assert!(!state.is_off());
-        assert!(state.wants_tunnel(), "a check or a status waits for the tunnel");
+        assert!(state.wants_tunnel(), "a check, a status or a summary waits for the tunnel");
         assert!(!state.does_speakr_carry());
-        state.set_speakr_carries(true);
+        state.set_tunnel_standing(Some(Standing::Up));
+        assert!(!state.does_speakr_carry(), "not wanted, so it does not carry");
+        state.wish_tunnel(true, Some(Ipv4Addr::new(10, 3, 0, 7)), Duration::ZERO);
         assert!(state.does_speakr_carry());
         assert!(matches!(state.next_order(), Some(Order::Keep(_))));
         state.add_report(Report::from_keep(Ok(())));
@@ -1002,12 +1231,42 @@ mod tests {
         assert_eq!(state.take_report().check, Some(Err("no token is kept".to_string())));
         let _ = state.next_order();
         state.add_report(Report::from_status(Ok("PENDING".into()), true));
-        assert!(!state.wants_tunnel());
+        assert!(state.wants_tunnel(), "the summary still waits for it");
         let report = state.take_report();
         assert_eq!((report.status, report.note_changed), (Some(Ok("PENDING".to_string())), true));
+        let _ = state.next_order();
+        state.add_report(Report::from_summary(Ok("## Summary".into()), true, true));
+        assert!(!state.wants_tunnel());
+        let report = state.take_report();
+        assert_eq!((report.summary, report.note_changed), (Some(Ok("## Summary".to_string())), true));
         let scheduled = Report::from_status(Ok("COMPLETED".into()), false);
         assert_eq!((scheduled.status, scheduled.note_changed), (None, true), "no console waits for it");
+        let scheduled = Report::from_summary(Err(NO_SUMMARY.into()), false, false);
+        assert_eq!((scheduled.summary, scheduled.note_changed), (None, false), "no console waits for it either");
         assert!(state.is_off());
+    }
+
+    #[test]
+    fn tunnel_lingers_after_the_last_request() {
+        let address = Ipv4Addr::new(10, 3, 0, 7);
+        let other = Ipv4Addr::new(10, 3, 0, 8);
+        let at = |seconds| Duration::from_secs(seconds);
+        let mut state = State::default();
+        assert_eq!(state.wish_tunnel(false, Some(address), at(0)), None, "nothing wanted yet");
+        assert_eq!(state.wish_tunnel(true, Some(address), at(0)), Some(address));
+        state.set_tunnel_standing(Some(Standing::Up));
+        assert!(state.does_speakr_carry());
+        assert_eq!(state.wish_tunnel(false, Some(address), at(4)), Some(address), "wanted within 5 s");
+        assert!(state.does_speakr_carry(), "lingering counts");
+        assert_eq!(state.wish_tunnel(false, Some(address), at(5)), None, "not wanted after 5 s");
+        assert!(!state.does_speakr_carry(), "a tunnel let go of does not carry, its standing aside");
+        assert_eq!(state.wish_tunnel(true, Some(other), at(6)), Some(other));
+        assert_eq!(state.wish_tunnel(false, None, at(7)), None, "asleep, the tunnel is let go of at once");
+        assert_eq!(state.wish_tunnel(true, Some(other), at(8)), Some(other), "and wanted anew on waking");
+        state.set_tunnel_standing(Some(Standing::Shut));
+        assert!(state.does_speakr_carry(), "a shut tunnel carries while its session is made anew");
+        state.set_tunnel_standing(Some(Standing::Joining));
+        assert!(!state.does_speakr_carry(), "a joining tunnel does not");
     }
 
     #[test]

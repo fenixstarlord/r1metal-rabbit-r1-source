@@ -225,12 +225,15 @@ first, named by when it was recorded, its subtitle `PENDING`, `UPLOADING`, `TRAN
 line, with Speakr's id and status. While the list shows, the R1 asks Speakr how each line not yet
 `TRANSCRIBED` or `FAILED` stands. A `FAILED` one failed on Speakr's side: the owner sees to it in Speakr's
 own app, and the R1 does not retry it. Without Speakr's address and token a note waits as `PENDING`: the R1
-writes no note's transcript or summary any more. The notes app goes, and with it the `MIC` menu;
+writes no note's transcript or summary of its own any more. The notes app goes, and with it the `MIC` menu;
 `TRANSLATOR` stands in the tree further down, before `SETTINGS`. A note records at 24 kbit/s, keeping
 only speech's band up to 8 kHz: about 11 MB an hour, 22 MB for two hours, where 64 kbit/s took 58 MB (owner,
-2026-11-29). Check: a note's line goes from `PENDING`
-or `UPLOADING` to `TRANSCRIBING` to `TRANSCRIBED`, its sound is gone from the R1 once uploaded, and its
-line stays after a restart, and Speakr transcribes a note at the new rate as well as before.
+2026-11-29). Once Speakr has transcribed a note, the R1 fetches Speakr's summary into it, which the note's
+page opens; a touch on the robot over it reads it aloud, as over a translation's summary (owner,
+2026-11-29). Check: a note's line goes from `PENDING` or `UPLOADING` to `TRANSCRIBING` to `TRANSCRIBED`, its
+sound is gone from the R1 once uploaded, and its line stays after a restart; Speakr transcribes a note at
+the new rate as well as before; a transcribed note's page opens its summary, which a touch on the robot
+reads aloud.
 
 **6.** Moved: Strip is phase 10, the last (owner, 2026-11-28).
 

@@ -135,7 +135,7 @@ impl App {
         self.steer_notes();
         let notes = self.ui.note_uploads();
         self.parts.speakr.ask_due(
-            notes.iter().map(|(stem, kept)| (stem.as_str(), kept.as_ref())),
+            notes.iter().map(|(stem, kept, has_summary)| (stem.as_str(), kept.as_ref(), *has_summary)),
             self.ui.shelf() == Some(Shelf::Notes),
             self.ui.settings().speakr_service,
             self.ui.has_speakr_token() == Some(true),
@@ -145,7 +145,7 @@ impl App {
         self.steer_voices();
         self.steer_gatherings();
         self.steer_router();
-        self.steer_tunnel();
+        self.steer_tunnel(now);
         self.steer_hermes();
         self.steer_radio();
         self.steer_tilt();
@@ -326,7 +326,7 @@ impl App {
         }
     }
 
-    fn steer_tunnel(&mut self) {
+    fn steer_tunnel(&mut self, now: u64) {
         self.parts.tunnel.want(self.ui.tunnel_service());
         if let Some((name, order)) = self.host.requests.tunnel_order.take() {
             match name {
@@ -339,7 +339,9 @@ impl App {
         }
         let is_wanted = self.parts.scribe.wants_speakr() || self.parts.speakr.wants_tunnel();
         let address = self.ui.speakr_service();
-        self.parts.speakr_tunnel.want(if is_wanted { address } else { None });
+        let wished = self.parts.speakr.wish_tunnel(is_wanted, address, Duration::from_nanos(now));
+        self.parts.speakr_tunnel.want(wished);
+        self.parts.scribe.set_speakr_carries(self.parts.speakr.does_speakr_carry());
     }
 
     fn steer_hermes(&mut self) {

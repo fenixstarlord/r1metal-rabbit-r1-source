@@ -166,7 +166,7 @@ fn list_entries(
             0
         };
         let (words, summary) = if kind == SummaryKind::Note {
-            (None, None)
+            (None, read_summary(&mut files, kind, &stem))
         } else {
             (read_words(&mut files, kind, &stem), read_summary(&mut files, kind, &stem))
         };

@@ -8,10 +8,10 @@ use crate::wifi::radio::Online;
 use r1_funcore::domain::paper::names::folder;
 use r1_funcore::domain::service;
 use r1_funcore::domain::speakr::{self, Machine, Order, Outcome, Report, State, Step};
-use r1_funcore::domain::tunnel::Name;
+use r1_funcore::domain::tunnel::{Name, Standing};
 use r1_funcore::openai::ledger::SummaryKind;
 use std::io;
-use std::net::SocketAddrV4;
+use std::net::{Ipv4Addr, SocketAddrV4};
 use std::os::fd::RawFd;
 use std::sync::Arc;
 use std::thread;
@@ -93,6 +93,67 @@ fn status(
     result
 }
 
+fn summary(
+    service: &Handle,
+    notes: &Data,
+    online: &Online,
+    board: &Board<State>,
+    address: SocketAddrV4,
+    stem: &str,
+) -> (Result<String, String>, bool) {
+    if !wait_carries(board) {
+        return (Err(service::NO_TUNNEL.to_string()), false);
+    }
+    let token = match service.secret() {
+        Ok(Some(token)) => token,
+        Ok(None) => return (Err(service::no_secret_line(Name::Speakr).to_string()), false),
+        Err(e) => return (Err(e.to_string()), false),
+    };
+    let place = folder(SummaryKind::Note, stem);
+    let text = match notes.text(&place, &speakr::kept_file(stem)) {
+        Ok(text) => text,
+        Err(e) => return (Err(e.to_string()), false),
+    };
+    let Some(kept) = text.as_deref().and_then(speakr::parse_kept) else {
+        return (Err(speakr::NO_UPLOAD.to_string()), false);
+    };
+    let Some(request) = speakr::to_summary_request(address, &token, kept.id) else {
+        return (Err(service::NO_ANSWER.to_string()), false);
+    };
+    let hold = match online.hold() {
+        Ok(hold) => hold,
+        Err(fault) => return (Err(fault.to_string()), false),
+    };
+    let mut answer = match service.ask(address, &request, hold.down()) {
+        Ok(answer) => answer,
+        Err(e) => return (Err(e.to_string()), false),
+    };
+    let status = answer.status();
+    let body = match answer.read_body() {
+        Ok(body) => body,
+        Err(e) => return (Err(e.to_string()), false),
+    };
+    match speakr::read_summary(status, &body) {
+        Ok(Some(summary)) => {
+            let file = speakr::to_summary_file(stem, &kept, &summary);
+            match notes.put_into(&place, &speakr::summary_file(stem), file.as_bytes()) {
+                Ok(true) => (Ok(speakr::to_summary_answer(&summary)), true),
+                Ok(false) => (Err("the note is gone".to_string()), false),
+                Err(e) => (Err(e.to_string()), false),
+            }
+        }
+        Ok(None) => {
+            let kept = kept.with_summary_none();
+            match notes.put_into(&place, &speakr::kept_file(stem), speakr::to_kept_text(&kept).as_bytes()) {
+                Ok(true) => (Err(speakr::NO_SUMMARY.to_string()), true),
+                Ok(false) => (Err("the note is gone".to_string()), false),
+                Err(e) => (Err(e.to_string()), false),
+            }
+        }
+        Err(reason) => (Err(reason), false),
+    }
+}
+
 fn work(service: Handle, notes: Data, online: Online, board: Arc<Board<State>>) {
     service.wait_decided();
     match service.secret() {
@@ -134,6 +195,13 @@ fn work(service: Handle, notes: Data, online: Online, board: Arc<Board<State>>) 
                 }
                 Report::from_status(result, is_console)
             }
+            Order::Summary { address, stem, is_console } => {
+                let (result, note_changed) = summary(&service, &notes, &online, &board, address, &stem);
+                if let Err(reason) = &result {
+                    log!("{}", speakr::to_no_summary_line(&stem, reason));
+                }
+                Report::from_summary(result, is_console, note_changed)
+            }
         };
         board.lock().add_report(report);
         board.raise();
@@ -170,13 +238,34 @@ impl Check {
         self.board.take(State::take_report)
     }
 
-    /// Takes whether the Speakr tunnel carries a request.
-    pub fn set_speakr_carries(&self, carries: bool) {
+    /// Takes whether the tunnel is wanted now, and gives the service's address it is wished for, or none.
+    pub fn wish_tunnel(&self, wanted_now: bool, address: Option<Ipv4Addr>, now: Duration) -> Option<Ipv4Addr> {
         let mut state = self.board.lock();
-        if state.does_speakr_carry() != carries {
-            state.set_speakr_carries(carries);
+        let was = state.does_speakr_carry();
+        let wished = state.wish_tunnel(wanted_now, address, now);
+        let is_new = state.does_speakr_carry() != was;
+        drop(state);
+        if is_new {
             self.board.notify();
         }
+        wished
+    }
+
+    /// Takes how the Speakr tunnel stands.
+    pub fn set_tunnel_standing(&self, standing: Standing) {
+        let mut state = self.board.lock();
+        let was = state.does_speakr_carry();
+        state.set_tunnel_standing(Some(standing));
+        let is_new = state.does_speakr_carry() != was;
+        drop(state);
+        if is_new {
+            self.board.notify();
+        }
+    }
+
+    /// Whether the Speakr tunnel carries a request.
+    pub fn does_speakr_carry(&self) -> bool {
+        self.board.lock().does_speakr_carry()
     }
 
     /// True while no order waits and none is being done.
@@ -184,22 +273,22 @@ impl Check {
         self.board.lock().is_off()
     }
 
-    /// True while a check or a status waits for the Speakr tunnel.
+    /// True while a check, a status or a summary waits for the Speakr tunnel.
     pub fn wants_tunnel(&self) -> bool {
         self.board.lock().wants_tunnel()
     }
 
-    /// Queues the status of each note due to be asked, as the shown list, the service and the clock say.
+    /// Queues each status and summary due to be asked, as the shown list, the service and the clock say.
     pub fn ask_due<'a>(
         &self,
-        notes: impl IntoIterator<Item = (&'a str, Option<&'a speakr::Kept>)>,
+        notes: impl IntoIterator<Item = (&'a str, Option<&'a speakr::Kept>, bool)>,
         is_shown: bool,
         address: Option<SocketAddrV4>,
         has_token: bool,
         now: Duration,
     ) {
         let mut state = self.board.lock();
-        if state.order_statuses(notes, is_shown, address, has_token, now) {
+        if state.order_due(notes, is_shown, address, has_token, now) {
             drop(state);
             self.board.notify();
         }

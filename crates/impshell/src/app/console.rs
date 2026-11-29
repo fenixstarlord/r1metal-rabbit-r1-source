@@ -220,6 +220,13 @@ fn execute(
                 }
                 Some(address) => requests.speakr = Some(SpeakrOrder::Status { address, stem, is_console: true }),
             },
+            Speakr::Summary(stem) => match ui.settings().speakr_service {
+                None => {
+                    reply.err(service::NO_ADDRESS);
+                    return;
+                }
+                Some(address) => requests.speakr = Some(SpeakrOrder::Summary { address, stem, is_console: true }),
+            },
         },
         #[cfg(feature = "debug-shell")]
         Command::DeviceTunnel(DeviceTunnel::Show(name)) => {

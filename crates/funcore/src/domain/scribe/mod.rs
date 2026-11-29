@@ -131,7 +131,7 @@ pub fn write_entry<F: Files, D: Desk>(mut files: F, desk: &mut D, entry: &Entry)
             desk.set_model(Model::Uploading);
             match desk.upload(&sound, stem, service)? {
                 UploadOutcome::Uploaded { id, status } => {
-                    let kept = speakr::Kept { id, status, seconds: Some(seconds) };
+                    let kept = speakr::Kept { id, status, seconds: Some(seconds), summary_none: false };
                     if !files.has(&place, &sound_file(stem))?
                         || !files.put_into(&place, &upload_name, speakr::to_kept_text(&kept).as_bytes())?
                     {

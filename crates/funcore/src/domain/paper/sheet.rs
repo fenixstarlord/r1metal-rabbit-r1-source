@@ -127,6 +127,16 @@ pub fn to_summary_file(subject: Subject<'_>, text: &str, model: Model) -> String
     format!("{head}\n{HEAD_END}\n{}\n", text.trim())
 }
 
+pub(crate) fn to_speakr_summary_file(stem: &str, seconds: u64, text: &str) -> String {
+    let head = format!(
+        "# Note of {}\n\nSummary of `{}` ({}), made by Speakr from its recording.",
+        to_sentence_date(stem),
+        sound_file(stem),
+        to_duration_text(seconds)
+    );
+    format!("{head}\n{HEAD_END}\n{}\n", text.trim())
+}
+
 /// The text behind the head of such a file.
 pub fn body(file: &str) -> &str {
     file.split_once(HEAD_END).map_or(file, |parts| parts.1).trim()

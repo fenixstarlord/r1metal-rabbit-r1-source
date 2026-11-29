@@ -152,6 +152,8 @@ pub enum Speakr {
     Check,
     // The note whose kept upload is asked about.
     Status(String),
+    // The note whose summary is asked for.
+    Summary(String),
 }
 
 #[derive(Clone, PartialEq, Eq)]
@@ -428,6 +430,15 @@ impl Command {
                         Ok(Command::Speakr(Speakr::Status(stem.to_string())))
                     }
                 }
+                "summary" => Err(ParseError::MissingArgument),
+                _ if rest.starts_with("summary ") => {
+                    let stem = &rest["summary ".len()..];
+                    if stem.is_empty() {
+                        Err(ParseError::MissingArgument)
+                    } else {
+                        Ok(Command::Speakr(Speakr::Summary(stem.to_string())))
+                    }
+                }
                 _ if rest.starts_with("key ") => service::parse_secret(&rest["key ".len()..])
                     .map(|token| Command::Speakr(Speakr::Key(token.into())))
                     .ok_or(ParseError::UnexpectedArgument),
@@ -545,7 +556,9 @@ impl Command {
             | Command::Tunnel(_)
             | Command::DeviceTunnel(DeviceTunnel::Keep(..))
             | Command::Hermes(Hermes::Key(_) | Hermes::ForgetKey | Hermes::Check)
-            | Command::Speakr(Speakr::Key(_) | Speakr::ForgetKey | Speakr::Check | Speakr::Status(_))
+            | Command::Speakr(
+                Speakr::Key(_) | Speakr::ForgetKey | Speakr::Check | Speakr::Status(_) | Speakr::Summary(_),
+            )
             | Command::Bench => true,
             Command::Ping(_)
             | Command::Reboot
@@ -619,6 +632,7 @@ impl Command {
             Command::Speakr(Speakr::ForgetKey) => "speakr key forget".into(),
             Command::Speakr(Speakr::Check) => "speakr check".into(),
             Command::Speakr(Speakr::Status(stem)) => format!("speakr status {stem}"),
+            Command::Speakr(Speakr::Summary(stem)) => format!("speakr summary {stem}"),
             Command::Bench => "bench".into(),
             Command::Input(Event::PttDown) => "input ptt down".into(),
             Command::Input(Event::PttUp) => "input ptt up".into(),
@@ -698,6 +712,7 @@ mod tests {
             Command::Speakr(Speakr::ForgetKey),
             Command::Speakr(Speakr::Check),
             Command::Speakr(Speakr::Status("20261016_140200".into())),
+            Command::Speakr(Speakr::Summary("20261016_140200".into())),
             Command::Bench,
             Command::Input(Event::PttDown),
             Command::Input(Event::PttUp),
@@ -782,6 +797,11 @@ mod tests {
             "a status names only the note"
         );
         assert_eq!(
+            format!("{:?}", Command::Speakr(Speakr::Summary("20261016_140200".into()))),
+            "speakr summary 20261016_140200",
+            "a summary names only the note"
+        );
+        assert_eq!(
             format!("{:?}", Command::At("AT+CPIN=\"1234\"".into())),
             "at AT+CPIN",
             "nor the arguments of an AT command, which may hold one"
@@ -819,7 +839,7 @@ mod tests {
         );
     }
 
-    const EVERY_VERB: [&str; 57] = [
+    const EVERY_VERB: [&str; 58] = [
         "tunnel W0ludGVyZmFjZV0K",
         "tunnel hermes",
         "tunnel hermes forget",
@@ -841,6 +861,7 @@ mod tests {
         "speakr key forget",
         "speakr check",
         "speakr status 20261016_140200",
+        "speakr summary 20261016_140200",
         "bench",
         "sum /a",
         "unlock opening",
@@ -941,7 +962,9 @@ mod tests {
                     Command::Key(Some(_))
                         | Command::DeviceTunnel(DeviceTunnel::Keep(..))
                         | Command::Hermes(Hermes::Key(_) | Hermes::ForgetKey | Hermes::Check)
-                        | Command::Speakr(Speakr::Key(_) | Speakr::ForgetKey | Speakr::Check | Speakr::Status(_))
+                        | Command::Speakr(
+                            Speakr::Key(_) | Speakr::ForgetKey | Speakr::Check | Speakr::Status(_) | Speakr::Summary(_)
+                        )
                 );
             assert_eq!(command.needs_thread(), needs_thread, "{line}");
         }
@@ -1016,6 +1039,8 @@ mod tests {
         assert_eq!(Command::parse("speakr key"), Err(ParseError::MissingArgument));
         assert_eq!(Command::parse("speakr status"), Err(ParseError::MissingArgument));
         assert_eq!(Command::parse("speakr status "), Err(ParseError::MissingArgument));
+        assert_eq!(Command::parse("speakr summary"), Err(ParseError::MissingArgument));
+        assert_eq!(Command::parse("speakr summary "), Err(ParseError::MissingArgument));
         assert_eq!(Command::parse("hermes nowhere"), Err(ParseError::UnexpectedArgument));
         assert_eq!(Command::parse("hermes 10.2.0.5"), Err(ParseError::UnexpectedArgument));
         assert_eq!(Command::parse("hermes 10.2.0.5:8642 now"), Err(ParseError::UnexpectedArgument));

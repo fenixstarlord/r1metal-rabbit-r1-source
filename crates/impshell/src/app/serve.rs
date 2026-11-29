@@ -286,9 +286,8 @@ impl App {
         let report = self.parts.speakr_tunnel.latest();
         self.ui.take_tunnel_report(r1_funcore::domain::tunnel::Name::Speakr, &report);
         if let Some(standing) = report.standing {
-            let carries = standing.carries();
-            self.parts.scribe.set_speakr_carries(carries);
-            self.parts.speakr.set_speakr_carries(carries);
+            self.parts.speakr.set_tunnel_standing(standing);
+            self.parts.scribe.set_speakr_carries(self.parts.speakr.does_speakr_carry());
         }
         if let Some(result) = report.store {
             pass.add_power(self.host.answer_keep(result, &mut self.ui, self.parts.modem.is_usable()));
@@ -301,7 +300,7 @@ impl App {
         if let Some(result) = report.store {
             pass.add_power(self.host.answer_keep(result, &mut self.ui, self.parts.modem.is_usable()));
         }
-        if let Some(outcome) = report.check.or(report.status) {
+        if let Some(outcome) = report.check.or(report.status).or(report.summary) {
             pass.add_power(self.host.answer_result(&outcome, &mut self.ui, self.parts.modem.is_usable()));
         }
     }

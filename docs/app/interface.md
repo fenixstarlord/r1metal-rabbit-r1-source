@@ -264,7 +264,7 @@ A config the console hands over while the window shows its lines (`tunnel BASE64
 
 ## Notes and texts
 
-**Speakr** (`SPEAKR`; screen `SPEAKR`, `ui/screen/memos.rs`). The first line is `RECORD` over `A NEW NOTE`, then the recordings, newest first. A note's name is its creation time (`12 october 2026 19:03`). Its subtitle is its length where the R1 knows it and its state (`speakr::note_state`): `PENDING` while no upload is kept and none is under way, and for every note while no Speakr address and token are kept; `UPLOADING` while the scribe uploads it; `TRANSCRIBING` while the kept status is `PENDING`, `QUEUED`, `PROCESSING` or `SUMMARIZING`; `TRANSCRIBED` on `COMPLETED`; `FAILED`. Its text is not shown, as the R1 keeps none. The bar shows the selected note's position (`2 of 3`), the count while `RECORD` is selected (`3 NOTES`, `1 NOTE`, `NONE YET`), the recording time (`RECORDING 0:07`), or, before all of these, why a request failed; in Companion `3 notes. The newest: 0:42.` or `No notes yet.`.
+**Speakr** (`SPEAKR`; screen `SPEAKR`, `ui/screen/memos.rs`). The first line is `RECORD` over `A NEW NOTE`, then the recordings, newest first. A note's name is its creation time (`12 october 2026 19:03`). Its subtitle is its length where the R1 knows it and its state (`speakr::note_state`): `PENDING` while no upload is kept and none is under way, and for every note while no Speakr address and token are kept; `UPLOADING` while the scribe uploads it; `TRANSCRIBING` while the kept status is `PENDING`, `QUEUED`, `PROCESSING` or `SUMMARIZING`; `TRANSCRIBED` on `COMPLETED`; `FAILED`. The list keeps the state word; a summary Speakr wrote opens from the note's page. The bar shows the selected note's position (`2 of 3`), the count while `RECORD` is selected (`3 NOTES`, `1 NOTE`, `NONE YET`), the recording time (`RECORDING 0:07`), or, before all of these, why a request failed; in Companion `3 notes. The newest: 0:42.` or `No notes yet.`.
 
 Each theme draws an entry its own way ([Style guide](style-guide.md#12-themes)):
 
@@ -283,11 +283,12 @@ Each theme draws an entry its own way ([Style guide](style-guide.md#12-themes)):
 | click on a note | opens its page |
 | left swipe | back to the stage or menu; a running recording ends and is stored |
 
-A note's page shows `NOTE` over its name in the bar (Companion: `0:42 long, from 12 october.`), one line per action with its icon, `DELETE` last, drawn as an action (a tile or button where the theme has them). An action that needs the sound does not show once Speakr has it and it is deleted:
+A note's page shows `NOTE` over its name in the bar (Companion: `0:42 long, from 12 october.`), one line per action with its icon, `DELETE` last, drawn as an action (a tile or button where the theme has them). An action that needs the sound does not show once Speakr has it and it is deleted; a summary line shows only where Speakr's summary is kept:
 
 | Line | Subtitle | Effect |
 |---|---|---|
 | `PLAY` | the length | plays it; while playing the line is `STOP` over `PLAYING`, and a click stops it |
+| `SUMMARY` | its opening words | opens the summary Speakr wrote in the reader ([Audio](audio.md#the-speakr-lists-statuses-and-summaries)) |
 | `SEND` | `ON SIGNAL` | opens Signal's conversations with the note's sound waiting for the one it goes to as a voice note ([Signal](#signal)); the link window while the R1 is not linked |
 | `DELETE` | `THE NOTE` | deletes the note, its kept upload and the rest of its files; the robot shakes its head; returns to the rebuilt list |
 

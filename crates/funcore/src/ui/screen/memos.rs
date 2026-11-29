@@ -174,6 +174,24 @@ pub(super) fn day_of(stem: &str) -> Option<Moment> {
     parse_stamp(stem).or_else(|| parse_compact_day(stem))
 }
 
+fn lines_of(memo: &Memo, shelf: Shelf) -> Vec<PageLine> {
+    let play = (shelf == Shelf::Notes && memo.has_sound).then_some(PageLine::Play);
+    let delete = (shelf != Shelf::News).then_some(PageLine::Delete);
+    let send = play.map(|_| PageLine::Send);
+    let mut lines: Vec<PageLine> = play.into_iter().collect();
+    if shelf == Shelf::Notes {
+        lines.extend(body_of(memo, Text::Summary).map(|_| PageLine::Read(Text::Summary)));
+    } else {
+        let rundowns = (0..memo.rundowns.len()).map(Text::Rundown);
+        let texts =
+            [Text::Summary, Text::Words].into_iter().chain(rundowns).filter(|text| body_of(memo, *text).is_some());
+        lines.extend(texts.map(PageLine::Read));
+    }
+    lines.extend(send);
+    lines.extend(delete);
+    lines
+}
+
 pub(crate) struct Memos {
     pub(super) shelf: Shelf,
     pub(crate) grid: Grid,
@@ -300,9 +318,14 @@ impl Ui {
         core::mem::take(&mut self.memos.requests)
     }
 
-    /// The notes the Speakr list shows, each with its kept upload.
-    pub fn note_uploads(&self) -> Vec<(String, Option<crate::domain::speakr::Kept>)> {
-        self.memos.entries.iter().flatten().map(|memo| (memo.stem.clone(), memo.kept.clone())).collect()
+    /// The notes the Speakr list shows, each with its kept upload and whether its summary is kept.
+    pub fn note_uploads(&self) -> Vec<(String, Option<crate::domain::speakr::Kept>, bool)> {
+        self.memos
+            .entries
+            .iter()
+            .flatten()
+            .map(|memo| (memo.stem.clone(), memo.kept.clone(), memo.summary.is_some()))
+            .collect()
     }
 
     pub(super) fn current_memo(&self) -> Option<&Memo> {
@@ -327,23 +350,7 @@ impl Ui {
     }
 
     fn page_lines(&self) -> Vec<PageLine> {
-        let Some(memo) = self.current_memo() else {
-            return Vec::new();
-        };
-        let shelf = self.memos.shelf;
-        let play = (shelf == Shelf::Notes && memo.has_sound).then_some(PageLine::Play);
-        let delete = (shelf != Shelf::News).then_some(PageLine::Delete);
-        let send = play.map(|_| PageLine::Send);
-        let mut lines: Vec<PageLine> = play.into_iter().collect();
-        if shelf != Shelf::Notes {
-            let rundowns = (0..memo.rundowns.len()).map(Text::Rundown);
-            let texts =
-                [Text::Summary, Text::Words].into_iter().chain(rundowns).filter(|text| body_of(memo, *text).is_some());
-            lines.extend(texts.map(PageLine::Read));
-        }
-        lines.extend(send);
-        lines.extend(delete);
-        lines
+        self.current_memo().map(|memo| lines_of(memo, self.memos.shelf)).unwrap_or_default()
     }
 
     pub(crate) fn do_entries_last(&self) -> bool {
@@ -779,6 +786,29 @@ mod tests {
                 to_brief_name("memo")
             ],
             ["12 oct 19:03", " 9 oct 17:45", "tue 13 oct", "memo"]
+        );
+    }
+
+    #[test]
+    fn note_summary_line_only_when_kept() {
+        let memo = |summary: Option<&str>| Memo {
+            stem: "20261012_190328".into(),
+            seconds: 42,
+            has_sound: false,
+            kept: None,
+            words: None,
+            summary: summary.map(String::from),
+            rundowns: Vec::new(),
+        };
+        assert_eq!(
+            lines_of(&memo(None), Shelf::Notes),
+            [PageLine::Delete],
+            "a note with no summary has no line that opens one"
+        );
+        assert_eq!(
+            lines_of(&memo(Some("## Summary")), Shelf::Notes),
+            [PageLine::Read(Text::Summary), PageLine::Delete],
+            "a kept summary opens above DELETE"
         );
     }
 }

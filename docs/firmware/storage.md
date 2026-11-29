@@ -74,7 +74,7 @@ Outside the key: none of the owner's files. The private directory, the four publ
 |---|---|
 | `camera/pictures/STAMP_original.jpg`, `STAMP_pixel.jpg` | a photo, 2448x2448, and its pixel art, 1024x1024 ([Camera](../app/camera.md)); Signal reads the one it sends ([Signal](../app/signal.md#attachments)) |
 | `camera/videos/STAMP.mp4` | a video; Signal reads the one it sends |
-| `audio/notes/STAMP/` | `STAMP.m4a` until Speakr has the upload, then gone; `STAMP_speakr.txt` with the upload's id, its status and the sound's length as `seconds N` ([Audio](../app/audio.md)); `STAMP_transcript.md`, `STAMP_summary.md` and `STAMP_summary.pdf` where an earlier firmware wrote them. Signal reads the sound of a note it sends while it is here |
+| `audio/notes/STAMP/` | `STAMP.m4a` until Speakr has the upload, then gone; `STAMP_speakr.txt` with the upload's id, its status, the sound's length as `seconds N` and `summary none` where Speakr had no summary, a file without that line reading as one whose summary may still come ([Audio](../app/audio.md#the-speakr-lists-statuses-and-summaries)); `STAMP_summary.md` with the summary Speakr wrote, in the head and body a translation's summary has; `STAMP_transcript.md` and `STAMP_summary.pdf`, and `STAMP_summary.md` where an earlier firmware wrote it, its summary then OpenAI's. Signal reads the sound of a note it sends while it is here |
 | `audio/translations/STAMP/` | `STAMP_conversation.md`, `STAMP_summary.md`, `STAMP_summary.pdf` |
 | `news/yyyymmdd/` | `yyyymmdd_NAME.md` and `.pdf` for each rundown made that day, `NAME` the rundown's name (`yyyymmdd_news.md`, `yyyymmdd_finance.md`; [News](../app/news.md#the-days-rundowns)) |
 | `chat/core.md`, `chat/knowledge.md` | the robot's memory ([Chat](../app/chat.md)) |
