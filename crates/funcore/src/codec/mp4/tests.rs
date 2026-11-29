@@ -1053,7 +1053,7 @@ fn ffmpeg_plays_sound() {
     let lead = DELAY as u32;
     let sound = Sound { rate: RATE, frame: FRAME as u32, channels: 1, configuration: CONFIGURATION.to_vec(), lead };
     let (mut writer, mut file) = Content::Sound(sound, 1_791_500_000).begin();
-    let (mut encoder, mut packet) = (Encoder::new(128_000), Vec::new());
+    let (mut encoder, mut packet) = (Encoder::new(crate::codec::aac::Coding::full(128_000)), Vec::new());
     for frame in wave.as_chunks::<FRAME>().0.iter().chain([&[0i16; FRAME]]) {
         encoder.encode(frame, &mut packet);
         writer.add_packet(packet.len() as u32);

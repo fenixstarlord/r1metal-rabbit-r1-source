@@ -8,6 +8,7 @@ mod tools;
 mod transform;
 
 pub use decode::Decoder;
+pub use encode::Coding;
 pub(crate) use encode::Encoder;
 
 use crate::base::bits::{BitReader, BitWriter};

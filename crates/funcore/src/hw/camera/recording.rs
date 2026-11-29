@@ -1,5 +1,6 @@
 //! A recording: its mode, the encoder's settings, its track, its bit budget, its timeline and its statistics.
 
+use crate::codec::aac::Coding;
 use crate::codec::h264::write as h264;
 use crate::codec::mp4::VideoTrack;
 use crate::hw::camera::exposure::FRAMES_PER_SECOND;
@@ -18,7 +19,7 @@ pub const MODE: Mode = Mode::SlimVideo;
 const LEVEL: u32 = 41;
 const GROUP: u32 = FRAMES_PER_SECOND;
 const BITS_PER_SECOND: u64 = 16_000_000;
-pub const SOUND_BITS_PER_SECOND: u32 = 96_000;
+pub const SOUND_CODING: Coding = Coding::full(96_000);
 /// The error text of a partition without room for a recording.
 pub const NO_ROOM: &str = "the data partition has no room for a recording";
 /// The log line of a recording that ends for want of room.

@@ -1,5 +1,6 @@
 use super::{VoiceRecording, record_voice};
 use crate::sys;
+use r1_funcore::hw::sound::record::VOICE_CODING;
 use std::ffi::CStr;
 use std::fs::File;
 use std::io::{self, Read, Seek, SeekFrom};
@@ -28,7 +29,7 @@ impl Memo {
 
     /// Begins recording a voice into the file `files` made.
     pub fn record(Files { file, writer }: Files) -> io::Result<Memo> {
-        let recording = record_voice(move || Ok((writer, String::from(FILE_NAME))))?;
+        let recording = record_voice(move || Ok((writer, String::from(FILE_NAME))), VOICE_CODING)?;
         Ok(Memo { recording, file })
     }
 

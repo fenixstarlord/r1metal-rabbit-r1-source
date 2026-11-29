@@ -13,12 +13,13 @@ use crate::sys::{self, Wake};
 use mixer::Mixer;
 use pcm::Pcm;
 use r1_funcore::codec::Flaw;
+use r1_funcore::codec::aac::Coding;
 use r1_funcore::codec::aac::RATE;
 use r1_funcore::codec::mp4::{Content, Soundtrack};
 use r1_funcore::hw::sound::card::{self, CardState, Direction, Gain};
 use r1_funcore::hw::sound::pace::Follower;
 use r1_funcore::hw::sound::playback::{MemoryFile, Packets, Playback, UNSUPPORTED, to_undecoded_line};
-use r1_funcore::hw::sound::record::{Lineup, Outlet, VOICE_BITS_PER_SECOND, sound_format};
+use r1_funcore::hw::sound::record::{Lineup, Outlet, sound_format};
 use r1_funcore::hw::sound::volume;
 use r1_funcore::hw::sound::{Intake, SPEAKER_BUSY_LINE, peak, to_lost_line};
 use std::fs::File;
@@ -177,10 +178,10 @@ impl CaptureSink {
 }
 
 /// Starts the microphone for a recording; packets go to `sender` from the moment `begin` names.
-pub fn record(sender: SoundSender, bits_per_second: u32) -> io::Result<Recording> {
+pub fn record(sender: SoundSender, coding: Coding) -> io::Result<Recording> {
     let file_start = Arc::new(OnceLock::new());
     let mut sink =
-        CaptureSink { lineup: Lineup::new(bits_per_second), sender, file_start: Arc::clone(&file_start), start: None };
+        CaptureSink { lineup: Lineup::new(coding), sender, file_start: Arc::clone(&file_start), start: None };
     let stream = capture(RATE, move |capture| sink.take(capture))?;
     Ok(Recording { _capture: stream, file_start })
 }
@@ -206,12 +207,13 @@ impl VoiceRecording {
     }
 }
 
-/// Begins recording a voice into the file `create` makes.
+/// Begins recording a voice, coded as `coding` says, into the file `create` makes.
 pub fn record_voice(
     create: impl FnOnce() -> io::Result<(File, String)> + Send + 'static,
+    coding: Coding,
 ) -> io::Result<VoiceRecording> {
     let (reel, sender) = Reel::start(create, Content::Sound(sound_format(), sys::realtime_seconds()))?;
-    let recording = record(sender, VOICE_BITS_PER_SECOND)?;
+    let recording = record(sender, coding)?;
     recording.begin(Instant::now());
     Ok(VoiceRecording { reel, recording })
 }
@@ -437,8 +439,12 @@ mod tests {
         let (reel, sender) =
             Reel::start(move || Ok((File::create(file_path)?, "note.m4a".into())), Content::Sound(sound_format(), 0))
                 .unwrap();
-        let sink =
-            CaptureSink { lineup: Lineup::new(BITS), sender, file_start: Arc::new(OnceLock::new()), start: None };
+        let sink = CaptureSink {
+            lineup: Lineup::new(Coding::full(BITS)),
+            sender,
+            file_start: Arc::new(OnceLock::new()),
+            start: None,
+        };
         (sink, reel.close(), path)
     }
 

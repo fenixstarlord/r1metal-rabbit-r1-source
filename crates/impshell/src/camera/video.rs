@@ -17,7 +17,7 @@ use r1_funcore::hw::PARTS;
 use r1_funcore::hw::camera::camsv::FrameCount;
 use r1_funcore::hw::camera::exposure::{Auto, Pace};
 use r1_funcore::hw::camera::frame::Frame;
-use r1_funcore::hw::camera::recording::{self, FULL_LINE, MODE, NO_ROOM, SOUND_BITS_PER_SECOND, Timeline};
+use r1_funcore::hw::camera::recording::{self, FULL_LINE, MODE, NO_ROOM, SOUND_CODING, Timeline};
 use r1_funcore::hw::camera::tone::Tone;
 use r1_funcore::hw::camera::video::{Chroma, NO_PLANES, Planes, Scratch};
 use r1_funcore::hw::rate::Rate;
@@ -73,9 +73,8 @@ impl VideoRecording {
         let content = Content::Video(track, sound_format());
         let (reel, sender) = Reel::start(move || place.create(VIDEOS, &stem, VIDEO_EXTENSION), content)?;
         // A recording whose microphone cannot be had is made without sound.
-        let sound = sound::record(sender, SOUND_BITS_PER_SECOND)
-            .inspect_err(|e| log!("camera: a recording without sound: {e}"))
-            .ok();
+        let sound =
+            sound::record(sender, SOUND_CODING).inspect_err(|e| log!("camera: a recording without sound: {e}")).ok();
         Ok(VideoRecording {
             encoder,
             planes,

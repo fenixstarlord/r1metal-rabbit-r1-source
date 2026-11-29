@@ -16,6 +16,7 @@ use r1_funcore::domain::memos::{self, FULL_LINE, Lengths, Request};
 use r1_funcore::domain::paper::names::{self, directory, folder};
 use r1_funcore::domain::shelf::Shelf;
 use r1_funcore::domain::tally::Tally;
+use r1_funcore::hw::sound::record::NOTE_CODING;
 use r1_funcore::openai::ledger::SummaryKind;
 use r1_funcore::storage::paths::Listed;
 use r1_funcore::storage::{NOTES, SaveFault, has_room};
@@ -51,7 +52,7 @@ fn begin_note(shared: &Shared) -> Result<NoteRecording, SaveFault> {
     let stem = stem_now(InDirectory(data, NOTES)).map_err(to_fault)?;
     let (place, name) = (data.clone(), stem.clone());
     let create = move || place.create(&folder(SummaryKind::Note, &name), &name, names::SOUND_EXTENSION);
-    let recording = record_voice(create).map_err(to_fault)?;
+    let recording = record_voice(create, NOTE_CODING).map_err(to_fault)?;
     log!("{}", memos::to_recording_line(&stem));
     Ok(NoteRecording { stem, recording })
 }

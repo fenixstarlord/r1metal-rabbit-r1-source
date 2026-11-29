@@ -28,6 +28,31 @@ const NEVER: u32 = u32::MAX / 2;
 
 type Costs = [u32; BOOKS + 1];
 
+/// How a sound is coded: the bits a second it takes on average, and the highest frequency it keeps.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Coding {
+    bits_per_second: u32,
+    top_hertz: u32,
+}
+
+impl Coding {
+    // A coding of `bits_per_second` that keeps no frequency above `top_hertz`.
+    pub(crate) const fn new(bits_per_second: u32, top_hertz: u32) -> Coding {
+        Coding { bits_per_second, top_hertz }
+    }
+
+    /// A coding of `bits_per_second` that keeps every frequency the encoder codes.
+    pub const fn full(bits_per_second: u32) -> Coding {
+        Coding::new(bits_per_second, RATE / 2)
+    }
+
+    // The bands coded: those that begin below the top frequency.
+    fn bands(self) -> usize {
+        let top_line = u64::from(self.top_hertz) * 2 * FRAME as u64 / u64::from(RATE);
+        (0..CODED_BANDS).take_while(|&number| (band(number).start as u64) < top_line).count()
+    }
+}
+
 pub(crate) struct Encoder {
     transform: Transform,
     previous: Vec<f32>,
@@ -38,6 +63,8 @@ pub(crate) struct Encoder {
     levels: [f32; CODED_BANDS],
     scales: [u8; CODED_BANDS],
     books: [u8; CODED_BANDS],
+    // The bands coded, from the lowest.
+    coded: usize,
     frame_bits: i64,
     debt: i64,
 }
@@ -140,7 +167,7 @@ pub(super) fn pack(lines: &[i32], scales: &[u8], books: &[u8], bands: usize, pac
 }
 
 impl Encoder {
-    pub(crate) fn new(bits_per_second: u32) -> Encoder {
+    pub(crate) fn new(coding: Coding) -> Encoder {
         Encoder {
             transform: Transform::new(),
             previous: vec![0.0; FRAME],
@@ -151,7 +178,8 @@ impl Encoder {
             levels: [0.0; CODED_BANDS],
             scales: [0; CODED_BANDS],
             books: [0; CODED_BANDS],
-            frame_bits: i64::from(bits_per_second) * FRAME as i64 / i64::from(RATE),
+            coded: coding.bands(),
+            frame_bits: i64::from(coding.bits_per_second) * FRAME as i64 / i64::from(RATE),
             debt: 0,
         }
     }
@@ -168,7 +196,7 @@ impl Encoder {
             *power_line = sqrt(size * sqrt(size));
         }
         let mut loudest = f32::MIN;
-        for (number, level) in self.levels.iter_mut().enumerate() {
+        for (number, level) in self.levels.iter_mut().enumerate().take(self.coded) {
             let lines = &self.spectrum[band(number)];
             let mean = dot(lines, lines) / lines.len() as f32;
             *level = if mean < f32::MIN_POSITIVE { f32::MIN } else { STEPS_PER_OCTAVE / 2.0 * log2(mean) };
@@ -201,7 +229,7 @@ impl Encoder {
 
     fn plan(&mut self, loudest: f32, coarseness: i32) -> (usize, u32) {
         let mut bands = 0;
-        for number in 0..CODED_BANDS {
+        for number in 0..self.coded {
             let level = self.levels[number].max(loudest - SCALE_REACH as f32);
             let target = UNIT_SCALE as f32 + QUALITY + level + coarseness as f32 + 0.5;
             let mut scale = (target as i32).clamp(*SCALES.start(), *SCALES.end());
@@ -285,7 +313,11 @@ mod tests {
     use super::*;
 
     fn round_trip(samples: &[i16], bits_per_second: u32) -> (Vec<i16>, Vec<usize>) {
-        let (mut encoder, mut decoder) = (Encoder::new(bits_per_second), Decoder::new());
+        round_trip_coded(samples, Coding::full(bits_per_second))
+    }
+
+    fn round_trip_coded(samples: &[i16], coding: Coding) -> (Vec<i16>, Vec<usize>) {
+        let (mut encoder, mut decoder) = (Encoder::new(coding), Decoder::new());
         let (mut packet, mut output, mut sizes) = (Vec::new(), vec![0i16; samples.len()], Vec::new());
         for (frame, out) in samples.as_chunks::<FRAME>().0.iter().zip(output.as_chunks_mut::<FRAME>().0) {
             encoder.encode(frame, &mut packet);
@@ -313,6 +345,29 @@ mod tests {
         let (coarse, _) = round_trip(&samples, 24_000);
         assert!(snr_db(&samples, &coarse) > 15.0, "{} dB at a fifth of the bits", snr_db(&samples, &coarse));
         assert!(snr_db(&samples, &coarse) < snr_db(&samples, &output));
+    }
+
+    #[test]
+    fn coding_keeps_bands_below_its_top() {
+        assert_eq!(Coding::full(64_000).bands(), CODED_BANDS, "every band the encoder codes");
+        let speech = Coding::new(24_000, 8_000).bands();
+        assert_eq!(band(speech - 1).start, 320, "the last band begins below 8 kHz");
+        assert!(band(speech).start as u32 * RATE / (2 * FRAME as u32) >= 8_000, "the next begins at 8 kHz or above");
+    }
+
+    #[test]
+    fn speech_band_coding_is_clearer_below_its_top() {
+        let samples = sound(200, &[(300.0, 6000.0), (1200.0, 3000.0), (2800.0, 1500.0), (5000.0, 600.0)], 300.0);
+        let tones = |output: &[i16]| snr_db(&samples, output);
+        let (full, full_sizes) = round_trip(&samples, 24_000);
+        let (speech, speech_sizes) = round_trip_coded(&samples, Coding::new(24_000, 8_000));
+        assert!(tones(&speech) > tones(&full), "{} dB in the speech band against {} dB", tones(&speech), tones(&full));
+        let rate = |sizes: &[usize]| {
+            let steady = &sizes[50..];
+            steady.iter().sum::<usize>() as f64 * 8.0 * f64::from(RATE) / (steady.len() * FRAME) as f64
+        };
+        assert!((rate(&speech_sizes) / 24_000.0 - 1.0).abs() < 0.1, "{} bits a second", rate(&speech_sizes));
+        assert!(rate(&full_sizes) <= 24_000.0 * 1.1);
     }
 
     #[test]

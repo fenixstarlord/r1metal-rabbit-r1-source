@@ -1029,7 +1029,7 @@ mod tests {
     #[ignore]
     fn ffmpeg_agrees() {
         let samples = sound(60, &[(220.0, 9000.0), (1300.0, 3000.0), (5200.0, 900.0)], 400.0);
-        let mut encoder = Encoder::new(64_000);
+        let mut encoder = Encoder::new(crate::codec::aac::Coding::full(64_000));
         let mut packets: Vec<Vec<u8>> = (0..BOOKS).map(|book_index| all_codes(book_index).1).collect();
         for frame in samples.as_chunks::<FRAME>().0 {
             let mut packet = Vec::new();

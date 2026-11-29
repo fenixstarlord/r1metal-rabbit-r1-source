@@ -2,7 +2,7 @@
 
 use super::level::Leveller;
 use super::samples_in;
-use crate::codec::aac::{CONFIGURATION, DELAY, Encoder, FRAME, RATE};
+use crate::codec::aac::{CONFIGURATION, Coding, DELAY, Encoder, FRAME, RATE};
 use crate::codec::mp4::Sound;
 use alloc::vec::Vec;
 use core::time::Duration;
@@ -29,8 +29,10 @@ impl Settle {
     }
 }
 
-/// Bits a second of a recorded voice: clear enough for a listener and the model that transcribes it.
-pub const VOICE_BITS_PER_SECOND: u32 = 64_000;
+/// The coding of a recorded voice: clear enough for a listener and the model that transcribes it.
+pub const VOICE_CODING: Coding = Coding::full(64_000);
+/// The coding of a note for Speakr: speech's band alone, up to 8 kHz, small enough for hours on a mobile network.
+pub const NOTE_CODING: Coding = Coding::new(24_000, 8_000);
 
 /// The sound of a recording in its file: one channel of AAC at the card's rate.
 pub fn sound_format() -> Sound {
@@ -49,10 +51,10 @@ pub(super) struct Recorder {
 }
 
 impl Recorder {
-    pub(super) fn new(bits_per_second: u32) -> Recorder {
+    pub(super) fn new(coding: Coding) -> Recorder {
         Recorder {
             leveller: Leveller::default(),
-            encoder: Encoder::new(bits_per_second),
+            encoder: Encoder::new(coding),
             frame: Vec::with_capacity(FRAME),
             block: Vec::new(),
             settle: Settle::new(RATE),
@@ -124,9 +126,9 @@ pub struct Lineup {
 }
 
 impl Lineup {
-    /// A recording of `bits_per_second` on average, its file's start not known yet.
-    pub fn new(bits_per_second: u32) -> Lineup {
-        Lineup { recorder: Recorder::new(bits_per_second), early_samples: 0, excess: None, pending: Vec::new() }
+    /// A recording coded as `coding` says, its file's start not known yet.
+    pub fn new(coding: Coding) -> Lineup {
+        Lineup { recorder: Recorder::new(coding), early_samples: 0, excess: None, pending: Vec::new() }
     }
 
     fn run(&mut self, outlet: &mut impl Outlet, step: impl FnOnce(&mut Recorder, &mut dyn FnMut(&[u8]))) {
@@ -199,7 +201,7 @@ mod tests {
     }
 
     fn play_back(blocks: usize, block: usize) -> (Vec<i16>, usize) {
-        let (mut recorder, mut decoder) = (Recorder::new(96_000), Decoder::new());
+        let (mut recorder, mut decoder) = (Recorder::new(Coding::full(96_000)), Decoder::new());
         let (mut packets, mut samples) = (0, Vec::new());
         let mut play = |packet: &[u8]| {
             let mut frame = [0i16; FRAME];
@@ -236,7 +238,7 @@ mod tests {
             loudest(&heard[FRAME..SETTLE_SAMPLES - 200])
         );
         assert!(loudest(&heard[FADE_END + 200..8 * FRAME]) > 1500, "and the hum after");
-        let mut recorder = Recorder::new(96_000);
+        let mut recorder = Recorder::new(Coding::full(96_000));
         let mut sizes = vec![];
         recorder.silence(3 * FRAME, |packet| sizes.push(packet.len()));
         assert_eq!(sizes, [4; 3], "silence put in takes four bytes a frame");
@@ -266,7 +268,7 @@ mod tests {
 
     #[test]
     fn late_microphone() {
-        let (mut lineup, mut stub) = (Lineup::new(96_000), Stub::default());
+        let (mut lineup, mut stub) = (Lineup::new(Coding::full(96_000)), Stub::default());
         for _ in 0..30 {
             lineup.take(&hum(FRAME, 3000), Some((ms(100), Duration::ZERO)), &mut stub);
         }
@@ -276,7 +278,7 @@ mod tests {
 
     #[test]
     fn early_and_lost() {
-        let (mut lineup, mut stub) = (Lineup::new(96_000), Stub::default());
+        let (mut lineup, mut stub) = (Lineup::new(Coding::full(96_000)), Stub::default());
         for _ in 0..10 {
             lineup.take(&hum(FRAME, 3000), None, &mut stub);
         }
@@ -298,12 +300,12 @@ mod tests {
 
     #[test]
     fn empty_recordings() {
-        let (mut never, mut stub) = (Lineup::new(96_000), Stub::default());
+        let (mut never, mut stub) = (Lineup::new(Coding::full(96_000)), Stub::default());
         never.take(&hum(FRAME, 3000), None, &mut stub);
         never.end(&mut stub);
         assert!(stub.0.is_empty());
         let packets = |samples: usize| {
-            let (mut lineup, mut stub) = (Lineup::new(96_000), Stub::default());
+            let (mut lineup, mut stub) = (Lineup::new(Coding::full(96_000)), Stub::default());
             lineup.take(&hum(samples, 3000), Some((ms(100), Duration::ZERO)), &mut stub);
             lineup.end(&mut stub);
             stub.0.len()

@@ -237,7 +237,7 @@ mod tests {
 
     fn record(samples: usize) -> Stub {
         let hum: Vec<i16> = (0..samples).map(|at| if at / 100 % 2 == 0 { 3000 } else { -3000 }).collect();
-        let (mut recorder, mut packets) = (Recorder::new(96_000), Vec::new());
+        let (mut recorder, mut packets) = (Recorder::new(crate::codec::aac::Coding::full(96_000)), Vec::new());
         recorder.take(&hum, |packet| packets.push(packet.to_vec()));
         recorder.finish(|packet| packets.push(packet.to_vec()));
         let index = packets.iter().map(|packet| Sample { at: 0, bytes: packet.len() as u32, time: 0, is_key: true });
