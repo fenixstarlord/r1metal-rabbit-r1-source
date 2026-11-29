@@ -92,6 +92,7 @@ Outside the key: none of the owner's files. The private directory, the four publ
 | `.r1metal/clock/place`, `where` | the place service's last UTC offset; the location it returned (country, region, city and time zone, one per line), never logged ([Sleep and clock](sleep.md#clock)) |
 | `.r1metal/openai/key` | the OpenAI key on one line; replaces any earlier key once OpenAI accepts it, and is removed once OpenAI rejects it ([OpenAI](../app/openai.md#the-key)) |
 | `.r1metal/openai/ledger` | the record of what the services cost ([OpenAI](../app/openai.md#ledger)) |
+| `.r1metal/hermes/key` | the Hermes service's key on one line, which `hermes key` hands the part that keeps it and `hermes key forget` takes away; sent only in the `Authorization` line of a request through the device's own tunnel ([Network](network.md#the-devices-own-tunnels)) |
 | `.r1metal/chat/state`, `thread` | the conversation's state and its thread |
 | `.r1metal/magic/STAMP.jpg` | a photo sent to the pixel cam whose pixel art has not arrived yet |
 | `.r1metal/news/tried`, `pending`, `silent` | the day last attempted, a line `yyyymmdd`, and a line `yyyymmdd NAME` for each rundown asked for anew that day; the rundowns in progress; the feeds that gave no story when their rundown's were last read, a line `feed NAME LINE` each ([News](../app/news.md#the-rundowns-kept)) |

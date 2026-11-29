@@ -70,6 +70,20 @@ impl Queue {
         })
     }
 
+    /// The answer to a check: its line as data where it passed, as a refusal where it did not; none where the port hung up meanwhile.
+    pub fn take_check_answer(&mut self, outcome: &Result<String, String>) -> Option<Reply> {
+        self.take_answer().then(|| {
+            let mut reply = Reply::default();
+            match outcome {
+                Ok(line) => reply.data(line),
+                Err(reason) => {
+                    reply.err(reason);
+                }
+            }
+            reply
+        })
+    }
+
     /// The answer to a passphrase handed to the safe's window; none where the port hung up meanwhile.
     pub fn take_passphrase_answer(&mut self, outcome: &Result<(), Refusal>) -> Option<Reply> {
         self.take_answer().then(|| {
@@ -131,6 +145,21 @@ mod tests {
         queue.begin_wait();
         queue.note_hang_up();
         assert!(queue.take_keep_answer(&Ok(())).is_none());
+    }
+
+    #[test]
+    fn check_answers() {
+        let mut queue = Queue::default();
+        queue.begin_wait();
+        let answer =
+            queue.take_check_answer(&Ok("service ok in 1 ms, key accepted in 1 ms".into())).expect("the host waits");
+        assert_eq!(answer.bytes(), b"> service ok in 1 ms, key accepted in 1 ms\r\n");
+        queue.begin_wait();
+        let answer = queue.take_check_answer(&Err("key refused".into())).expect("the host waits");
+        assert_eq!(answer.bytes(), b"err key refused\r\n", "a check that failed is refused");
+        queue.begin_wait();
+        queue.note_hang_up();
+        assert!(queue.take_check_answer(&Ok("ok".into())).is_none(), "an answer after the port hung up is for nobody");
     }
 
     #[test]

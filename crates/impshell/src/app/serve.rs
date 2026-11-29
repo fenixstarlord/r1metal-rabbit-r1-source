@@ -70,6 +70,7 @@ impl App {
             Source::Radio => self.serve_radio(now),
             Source::Router => self.serve_router(now, pass),
             Source::Tunnel => self.serve_tunnel(pass),
+            Source::Hermes => self.serve_hermes(pass),
             Source::Cell => {
                 if let Some(status) = self.parts.modem.latest().status {
                     self.cycle.note_change(self.ui.set_modem(status));
@@ -276,6 +277,17 @@ impl App {
         // A config the console handed over is answered there; the window keeps the router's config alone.
         if let Some(result) = report.store {
             pass.add_power(self.host.answer_keep(result, &mut self.ui, self.parts.modem.is_usable()));
+        }
+    }
+
+    fn serve_hermes(&mut self, pass: &mut Pass) {
+        let report = self.parts.hermes.latest();
+        self.ui.take_hermes_report(&report);
+        if let Some(result) = report.store {
+            pass.add_power(self.host.answer_keep(result, &mut self.ui, self.parts.modem.is_usable()));
+        }
+        if let Some(outcome) = report.check {
+            pass.add_power(self.host.answer_check(&outcome, &mut self.ui, self.parts.modem.is_usable()));
         }
     }
 

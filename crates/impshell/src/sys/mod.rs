@@ -327,12 +327,32 @@ pub fn send_to(socket: &OwnedFd, address: &SocketAddr, datagram: &[u8]) -> io::R
 
 /// Begins a connection to `address` on a socket that does not block: it is writable once the connection has come or failed.
 pub fn begin_connect(address: &SocketAddr) -> io::Result<OwnedFd> {
+    let socket = connect_socket(address)?;
+    start_connect(&socket, address)?;
+    Ok(socket)
+}
+
+/// Begins a connection to `address` on a socket bound to `interface` alone, so that its packets leave by no other way.
+pub(crate) fn begin_connect_on(address: &SocketAddr, interface: &CStr) -> io::Result<OwnedFd> {
+    let socket = connect_socket(address)?;
+    let length = (interface.to_bytes().len() + 1) as libc::socklen_t;
+    check(unsafe {
+        libc::setsockopt(socket.as_raw_fd(), libc::SOL_SOCKET, libc::SO_BINDTODEVICE, interface.as_ptr().cast(), length)
+    })?;
+    start_connect(&socket, address)?;
+    Ok(socket)
+}
+
+fn connect_socket(address: &SocketAddr) -> io::Result<OwnedFd> {
     let family = if address.is_ipv4() { libc::AF_INET } else { libc::AF_INET6 };
-    let socket = socket(family, libc::SOCK_STREAM | libc::SOCK_NONBLOCK, 0)?;
+    socket(family, libc::SOCK_STREAM | libc::SOCK_NONBLOCK, 0)
+}
+
+fn start_connect(socket: &OwnedFd, address: &SocketAddr) -> io::Result<()> {
     let (target, length) = socket_address(address);
     match unsafe { libc::connect(socket.as_raw_fd(), (&raw const target).cast(), length) } {
-        0 => Ok(socket),
-        _ if io::Error::last_os_error().raw_os_error() == Some(libc::EINPROGRESS) => Ok(socket),
+        0 => Ok(()),
+        _ if io::Error::last_os_error().raw_os_error() == Some(libc::EINPROGRESS) => Ok(()),
         _ => Err(io::Error::last_os_error()),
     }
 }

@@ -11,8 +11,9 @@ use r1_funcore::domain::console::command::TunnelHermes;
 use r1_funcore::domain::console::command::{Capabilities, Command, Hermes, Refusal, read_line};
 use r1_funcore::domain::console::queue::Queue;
 use r1_funcore::domain::console::wire::{Line, Reply, TOO_LONG};
+use r1_funcore::domain::hermes::{self as hermes_service, Order as HermesOrder};
 use r1_funcore::domain::settings::Settings;
-use r1_funcore::domain::tunnel::Order as TunnelOrder;
+use r1_funcore::domain::tunnel::{Order as TunnelOrder, Standing as TunnelStanding};
 use r1_funcore::hw::power::Power;
 use r1_funcore::input::Event;
 use r1_funcore::input::pose::Pose;
@@ -32,6 +33,7 @@ pub(super) struct Requests {
     pub(super) key: Option<String>,
     pub(super) tunnel: Option<Config>,
     pub(super) tunnel_order: Option<TunnelOrder>,
+    pub(super) hermes: Option<HermesOrder>,
     pub(super) pin: Option<Pin>,
     pub(super) attach: Option<bool>,
     pub(super) at: Vec<String>,
@@ -146,13 +148,25 @@ fn execute(
         Command::Key(None) => reply.data(key_answer(ui.is_keyed())),
         Command::Log(logging) => requests.redraw |= ui.set_settings(Settings { logging, ..ui.settings() }),
         Command::Hermes(hermes) => match hermes {
-            Hermes::Show => reply.data(&to_hermes_answer(ui.settings().hermes_service)),
+            Hermes::Show => reply.data(&to_hermes_answer(ui.settings().hermes_service, ui.has_hermes_key())),
             Hermes::Off => {
                 requests.redraw |= ui.set_settings(Settings { hermes_service: None, ..ui.settings() });
             }
             Hermes::At(address) => {
                 requests.redraw |= ui.set_settings(Settings { hermes_service: Some(address), ..ui.settings() });
             }
+            Hermes::Key(key) => requests.hermes = Some(HermesOrder::Keep(key)),
+            Hermes::ForgetKey => requests.hermes = Some(HermesOrder::Forget),
+            Hermes::Check => match ui.settings().hermes_service {
+                None => {
+                    reply.err(hermes_service::NO_ADDRESS);
+                    return;
+                }
+                Some(address) => {
+                    let carries = ui.tunnel_standing().is_some_and(TunnelStanding::carries);
+                    requests.hermes = Some(HermesOrder::Check { address, carries });
+                }
+            },
         },
         #[cfg(feature = "debug-shell")]
         Command::TunnelHermes(TunnelHermes::Show) => {
@@ -242,6 +256,20 @@ impl Host {
     ) -> Option<Power> {
         let Host { console, requests, dispatch, is_recordable } = self;
         let answer = dispatch.queue.take_keep_answer(&result);
+        let port = console.as_mut()?;
+        answer.iter().for_each(|reply| port.answer(reply));
+        run_lines(port, ui, (requests, dispatch), (*is_recordable, is_cell_usable))
+    }
+
+    // Answers the host what a Hermes check came to, and runs the lines that waited behind it.
+    pub(super) fn answer_check(
+        &mut self,
+        outcome: &Result<String, String>,
+        ui: &mut Ui,
+        is_cell_usable: bool,
+    ) -> Option<Power> {
+        let Host { console, requests, dispatch, is_recordable } = self;
+        let answer = dispatch.queue.take_check_answer(outcome);
         let port = console.as_mut()?;
         answer.iter().for_each(|reply| port.answer(reply));
         run_lines(port, ui, (requests, dispatch), (*is_recordable, is_cell_usable))

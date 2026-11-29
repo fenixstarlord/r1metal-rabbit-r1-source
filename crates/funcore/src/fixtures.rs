@@ -282,7 +282,7 @@ fn safe_salt_stable() {
 #[test]
 fn file_paths_stable() {
     use crate::cell;
-    use crate::domain::{chat, flash, magic, news, router, settings, tunnel};
+    use crate::domain::{chat, flash, hermes, magic, news, router, settings, tunnel};
     use crate::hw::power::usage;
     use crate::net::wireguard;
     use crate::storage::{CHAT, CHAT_DAYS, CHAT_PRIVATE, CHAT_TALK, INTERFACE};
@@ -323,6 +323,7 @@ fn file_paths_stable() {
         (uses::DIRECTORY, uses::FILE, ".r1metal/analytics/uses"),
         (router::DIRECTORY, wireguard::config::FILE, ".r1metal/router/tunnel"),
         (tunnel::DIRECTORY, tunnel::Name::Hermes.to_file_name(), ".r1metal/tunnel/hermes"),
+        (hermes::DIRECTORY, hermes::FILE, ".r1metal/hermes/key"),
         (CHAT, chat::CORE_FILE, "chat/core.md"),
         (CHAT, chat::KNOWLEDGE_FILE, "chat/knowledge.md"),
         (CHAT_TALK, &transcript::file_name("20261016"), "chat/talk/20261016.md"),

@@ -24,6 +24,7 @@ pub mod device;
 pub mod dialogue;
 pub mod flash;
 pub mod gallery;
+pub mod hermes;
 pub mod keeper;
 pub mod magic;
 pub mod memos;

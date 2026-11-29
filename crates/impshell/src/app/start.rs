@@ -13,6 +13,7 @@ use crate::cost::Cost;
 use crate::display::fb::Framebuffer;
 use crate::display::recorder::Recorder;
 use crate::gallery::Gallery;
+use crate::hermes::Hermes;
 use crate::input::Inputs;
 use crate::magic::Magic;
 use crate::memos::Memos;
@@ -46,7 +47,7 @@ use r1_funcore::domain::app::cycle::Cycle;
 use r1_funcore::domain::app::light::Light;
 use r1_funcore::domain::app::{self, Boost};
 use r1_funcore::domain::camera::CallPicture;
-use r1_funcore::domain::{device, magic, news, place, router, tunnel, uses};
+use r1_funcore::domain::{device, hermes, magic, news, place, router, tunnel, uses};
 use r1_funcore::gfx::panel::to_shape;
 use r1_funcore::gfx::refresh::REFRESH_NS;
 use r1_funcore::hw::power::alarm::Reason;
@@ -124,6 +125,8 @@ impl App {
         let router = require(&mut epoll, Epoll::add, Source::Router, router, Router::fd);
         let tunnel = Tunnel::start(tunnel::Name::Hermes, storage.within(&[tunnel::DIRECTORY]), online.clone());
         let tunnel = require(&mut epoll, Epoll::add, Source::Tunnel, tunnel, Tunnel::fd);
+        let hermes = Hermes::start(storage.within(&[hermes::DIRECTORY]), online.clone());
+        let hermes = require(&mut epoll, Epoll::add, Source::Hermes, hermes, Hermes::fd);
         let account = Account::new(storage.within(&[key::DIRECTORY]), online.clone());
         let rundown = require(&mut epoll, Epoll::add, Source::Rundown, Rundown::new(online.clone()), Rundown::fd);
         let keys = require(&mut epoll, Epoll::add, Source::Keys, Keys::start(account.clone()), Keys::fd);
@@ -201,6 +204,7 @@ impl App {
                 radio,
                 router,
                 tunnel,
+                hermes,
                 rundown,
                 account,
                 keys,

@@ -7,7 +7,7 @@ use crate::{Result, link, of, part, read};
 use nusb::DeviceInfo;
 use r1_funcore::base::code;
 use r1_funcore::base::file_names;
-use r1_funcore::domain::console::command::{Command, READ_MOST};
+use r1_funcore::domain::console::command::{Command, Hermes, READ_MOST};
 use r1_funcore::domain::console::shell::{EntryKind, parse_listing_line};
 use r1_funcore::domain::console::wire::{LINE_BYTES, ReplyLine};
 use r1_funcore::storage::safe::Passphrase;
@@ -19,10 +19,19 @@ use std::path::Path;
 pub const BATCH_ARGUMENT: &str = "-";
 /// The verb that, given no argument, asks for the safe's passphrase and hands it to the safe's window.
 pub const PASSPHRASE: &str = "passphrase";
+/// The verb that, given no argument, asks for the Hermes key and hands it to the device.
+pub const HERMES: &str = "hermes";
+/// The word after `hermes` that asks for the service's key.
+pub const HERMES_KEY: &str = "key";
+// The word after `hermes key` that forgets the key, which a command may say.
+const FORGET: &str = "forget";
 // The verb that, given nothing, sets the device's clocks to this computer's.
 const CLOCK: &str = "clock";
 const ASKS_PASSPHRASE: &str = "Passphrase of the R1's safe, not shown: ";
+const ASKS_HERMES_KEY: &str = "Hermes key, pasted or typed, not shown: ";
 const PASSPHRASE_IN_COMMAND: &str = "a passphrase is not given in a command, where it would stay in the shell's history: r1 sh passphrase asks for it, not shown";
+const HERMES_KEY_IN_COMMAND: &str = "a Hermes key is not given in a command, where it would stay in the shell's history: r1 sh hermes key asks for it, not shown";
+const NO_HERMES_KEY: &str = "no Hermes key given";
 const BATCH_HEADER: &str = "$ ";
 const BATCH_FAILURE: &str = "! ";
 // Bytes sent in one `append`: as base64, four characters for every three bytes, they take half the line the device takes.
@@ -72,6 +81,13 @@ pub fn command(line: &str) -> Result<Command> {
     if line == PASSPHRASE || line.split_once(' ').is_some_and(|(verb, _)| verb == PASSPHRASE) {
         return Err(PASSPHRASE_IN_COMMAND.into());
     }
+    let mut words = line.split_whitespace();
+    let is_hermes_key = words.next() == Some(HERMES)
+        && words.next() == Some(HERMES_KEY)
+        && words.next().is_none_or(|word| word != FORGET);
+    if is_hermes_key {
+        return Err(HERMES_KEY_IN_COMMAND.into());
+    }
     Command::parse(line).map_err(|e| e.message().into())
 }
 
@@ -82,6 +98,18 @@ pub fn ask_passphrase() -> Result<Command> {
         None => Ok(Attempt::Refused("no passphrase given".into())),
     })?;
     Ok(Command::Passphrase(passphrase))
+}
+
+/// `r1 sh hermes key`: the Hermes key, asked for at a terminal without being shown, or a line of standard input where that is no terminal.
+pub fn ask_hermes_key() -> Result<Command> {
+    let key = prompt::ask(ASKS_HERMES_KEY, |typed| match typed {
+        Some(text) => match r1_funcore::domain::hermes::parse_key(&text) {
+            Some(key) => Ok(Attempt::Taken(key.to_string())),
+            None => Ok(Attempt::Refused(NO_HERMES_KEY.into())),
+        },
+        None => Ok(Attempt::Refused(NO_HERMES_KEY.into())),
+    })?;
+    Ok(Command::Hermes(Hermes::Key(key)))
 }
 
 pub fn send_or_run(console: &mut Console, command: &Command) -> Result<()> {
@@ -361,6 +389,19 @@ mod tests {
             assert!(command(line).is_err(), "{line}: a passphrase given in a command stays in the shell's history");
         }
         assert!(crate::tests::parsed("r1 sh passphrase").is_some(), "r1 asks for it instead");
+    }
+
+    #[test]
+    fn hermes_key_not_in_a_command() {
+        for line in ["hermes key secret-key", "hermes key", " hermes key secret-key"] {
+            assert!(command(line).is_err(), "{line}: a Hermes key given in a command stays in the shell's history");
+        }
+        assert_eq!(
+            command("hermes key forget").ok().map(|command| command.encode()),
+            Some("hermes key forget".to_string()),
+            "the forget is no key, and goes through"
+        );
+        assert!(crate::tests::parsed("r1 sh hermes key").is_some(), "r1 asks for it instead");
     }
 
     #[test]

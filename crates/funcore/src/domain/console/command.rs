@@ -116,11 +116,15 @@ impl Link {
 }
 
 /// What `hermes` asks or sets.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, PartialEq, Eq, Debug)]
 pub enum Hermes {
     Show,
     At(SocketAddrV4),
     Off,
+    // A key handed over by the console, which the part keeps.
+    Key(String),
+    ForgetKey,
+    Check,
 }
 
 /// What `tunnel hermes` asks or hands over.
@@ -201,6 +205,7 @@ impl core::fmt::Debug for Command {
             Command::Passphrase(_) => f.write_str("passphrase (given)"),
             Command::Tunnel(_) => f.write_str("tunnel (given)"),
             Command::TunnelHermes(TunnelHermes::Keep(_)) => f.write_str("tunnel hermes (given)"),
+            Command::Hermes(Hermes::Key(_)) => f.write_str("hermes key (given)"),
             Command::At(text) => write!(f, "at {}", at::name_of(text)),
             command => f.write_str(&command.encode()),
         }
@@ -368,6 +373,12 @@ impl Command {
             "hermes" => match rest {
                 "" => Ok(Command::Hermes(Hermes::Show)),
                 "off" => Ok(Command::Hermes(Hermes::Off)),
+                "check" => Ok(Command::Hermes(Hermes::Check)),
+                "key" => Err(ParseError::MissingArgument),
+                "key forget" => Ok(Command::Hermes(Hermes::ForgetKey)),
+                _ if rest.starts_with("key ") => crate::domain::hermes::parse_key(&rest["key ".len()..])
+                    .map(|key| Command::Hermes(Hermes::Key(key.into())))
+                    .ok_or(ParseError::UnexpectedArgument),
                 address => address
                     .parse()
                     .map(|address| Command::Hermes(Hermes::At(address)))
@@ -480,6 +491,7 @@ impl Command {
             | Command::Commit
             | Command::Tunnel(_)
             | Command::TunnelHermes(TunnelHermes::Keep(_))
+            | Command::Hermes(Hermes::Key(_) | Hermes::ForgetKey | Hermes::Check)
             | Command::Bench => true,
             Command::Ping(_)
             | Command::Reboot
@@ -502,7 +514,7 @@ impl Command {
             | Command::Attach(_)
             | Command::At(_)
             | Command::TunnelHermes(TunnelHermes::Show | TunnelHermes::Forget)
-            | Command::Hermes(_) => false,
+            | Command::Hermes(Hermes::Show | Hermes::At(_) | Hermes::Off) => false,
         }
     }
 
@@ -541,6 +553,9 @@ impl Command {
             Command::Hermes(Hermes::Show) => "hermes".into(),
             Command::Hermes(Hermes::At(address)) => format!("hermes {address}"),
             Command::Hermes(Hermes::Off) => "hermes off".into(),
+            Command::Hermes(Hermes::Key(key)) => format!("hermes key {key}"),
+            Command::Hermes(Hermes::ForgetKey) => "hermes key forget".into(),
+            Command::Hermes(Hermes::Check) => "hermes check".into(),
             Command::Bench => "bench".into(),
             Command::Input(Event::PttDown) => "input ptt down".into(),
             Command::Input(Event::PttUp) => "input ptt up".into(),
@@ -606,6 +621,9 @@ mod tests {
             Command::Hermes(Hermes::Show),
             Command::Hermes(Hermes::At("10.2.0.5:8642".parse().unwrap())),
             Command::Hermes(Hermes::Off),
+            Command::Hermes(Hermes::Key("secret-key".into())),
+            Command::Hermes(Hermes::ForgetKey),
+            Command::Hermes(Hermes::Check),
             Command::Bench,
             Command::Input(Event::PttDown),
             Command::Input(Event::PttUp),
@@ -670,6 +688,11 @@ mod tests {
             "nor the device's own tunnel's config"
         );
         assert_eq!(
+            format!("{:?}", Command::Hermes(Hermes::Key("secret-key".into()))),
+            "hermes key (given)",
+            "nor the Hermes key it hands over"
+        );
+        assert_eq!(
             format!("{:?}", Command::At("AT+CPIN=\"1234\"".into())),
             "at AT+CPIN",
             "nor the arguments of an AT command, which may hold one"
@@ -707,7 +730,7 @@ mod tests {
         );
     }
 
-    const EVERY_VERB: [&str; 43] = [
+    const EVERY_VERB: [&str; 46] = [
         "tunnel W0ludGVyZmFjZV0K",
         "tunnel hermes",
         "tunnel hermes forget",
@@ -715,6 +738,9 @@ mod tests {
         "hermes",
         "hermes 10.2.0.5:8642",
         "hermes off",
+        "hermes key secret-key",
+        "hermes key forget",
+        "hermes check",
         "bench",
         "sum /a",
         "unlock opening",
@@ -788,7 +814,12 @@ mod tests {
         for (line, verb, command) in every_verb() {
             let is_answered_here = matches!(command, Command::TunnelHermes(TunnelHermes::Show | TunnelHermes::Forget));
             let needs_thread = (SHELL_VERBS.contains(&verb) && !is_answered_here)
-                || matches!(command, Command::Key(Some(_)) | Command::TunnelHermes(TunnelHermes::Keep(_)));
+                || matches!(
+                    command,
+                    Command::Key(Some(_))
+                        | Command::TunnelHermes(TunnelHermes::Keep(_))
+                        | Command::Hermes(Hermes::Key(_) | Hermes::ForgetKey | Hermes::Check)
+                );
             assert_eq!(command.needs_thread(), needs_thread, "{line}");
         }
     }

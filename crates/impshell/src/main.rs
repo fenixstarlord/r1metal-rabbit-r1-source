@@ -18,6 +18,7 @@ mod crew;
 mod crypto;
 mod display;
 mod gallery;
+mod hermes;
 mod input;
 mod magic;
 mod media;

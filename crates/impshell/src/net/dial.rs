@@ -37,7 +37,7 @@ pub(crate) fn await_turn<T>(
     wait(&mut vec![sys::readable(waiter.fd())], down, None).map(drop)
 }
 
-pub(super) struct Wire {
+pub(crate) struct Wire {
     tcp: TcpStream,
     pub(super) down: NetworkDown,
     pub(super) timeout: Duration,
@@ -225,6 +225,19 @@ pub(super) fn connect(addresses: &[SocketAddr], down: &NetworkDown) -> io::Resul
     let take = |socket: &OwnedFd| Some(sys::connect_result(socket.as_raw_fd()));
     let (socket, ()) =
         race(&reachable(addresses, down)?, libc::POLLOUT, NOTHING_TO_CONNECT, down, sys::begin_connect, take)?;
+    to_wire(socket, down)
+}
+
+/// Opens a plain connection to `address` by `interface` alone, without TLS: binding the socket to the tunnel's interface keeps it from leaving over WiFi or the modem, where a key sent in the clear would reach a foreign network's holder of that address.
+pub(crate) fn connect_through(address: SocketAddr, interface: &str, down: &NetworkDown) -> io::Result<Wire> {
+    let name =
+        CString::new(interface).map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "the interface is no name"))?;
+    let socket = sys::begin_connect_on(&address, &name)?;
+    let mut sockets = vec![libc::pollfd { fd: socket.as_raw_fd(), events: libc::POLLOUT, revents: 0 }];
+    if !wait(&mut sockets, down, Some(Instant::now() + TIMEOUT))? {
+        return Err(silence_error());
+    }
+    sys::connect_result(socket.as_raw_fd())?;
     to_wire(socket, down)
 }
 

@@ -62,6 +62,11 @@ pub enum Standing {
 }
 
 impl Standing {
+    /// True where the tunnel carries a request: up, or shut with its interface and route, a session made meanwhile.
+    pub const fn carries(self) -> bool {
+        matches!(self, Standing::Up | Standing::Shut)
+    }
+
     // The log line of the tunnel come to stand so.
     pub(super) fn to_log_line(self, name: Name) -> String {
         let tag = name.to_tag();
@@ -132,6 +137,11 @@ mod tests {
                 "tunnel hermes: the interface and the socket stand, no session",
                 "tunnel hermes: up, the service's packets go through the tunnel",
             ]
+        );
+        assert_eq!(
+            [Standing::Off, Standing::Unset, Standing::Joining, Standing::Shut, Standing::Up].map(Standing::carries),
+            [false, false, false, true, true],
+            "a shut tunnel carries a request while its session is made anew"
         );
         assert_eq!(to_kept_line(name), "tunnel hermes: a config is kept in .r1metal/tunnel/hermes");
         assert_eq!(to_forgotten_line(name), "tunnel hermes: the config is kept no more");

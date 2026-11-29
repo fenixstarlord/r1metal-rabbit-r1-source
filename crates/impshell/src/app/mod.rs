@@ -18,6 +18,7 @@ use crate::display::backlight;
 use crate::display::fb::Framebuffer;
 use crate::display::recorder::Recorder;
 use crate::gallery::Gallery;
+use crate::hermes::Hermes;
 use crate::input::Inputs;
 use crate::input::tilt::Tilt;
 use crate::magic::Magic;
@@ -83,7 +84,7 @@ macro_rules! sources {
 sources! {
     Console, Uevent, Battery, Storage, Camera, Tilt, Gallery, Settings, Radio, Magic, Cost, Time, Logs, Suspend, Memos,
     Scribe, Talk, Editor, Aloud, Rundown, #[cfg(feature = "debug-shell")] Shell, About, Frames, Chat, Keys,
-    Pokedex, Signal, Drafts, Bell, Cell, Microphone, Web, Setter, Curator, Router, Tunnel, Calls,
+    Pokedex, Signal, Drafts, Bell, Cell, Microphone, Web, Setter, Curator, Router, Tunnel, Hermes, Calls,
 }
 
 fn mark_slot(cmdline: &str) -> bool {
@@ -142,6 +143,7 @@ struct Parts {
     radio: Radio,
     router: Router,
     tunnel: Tunnel,
+    hermes: Hermes,
     rundown: Rundown,
     account: Account,
     keys: Keys,
@@ -177,6 +179,7 @@ impl Parts {
             self.modem.is_off(),
             self.router.is_off(),
             self.tunnel.is_off(),
+            self.hermes.is_off(),
             self.rundown.is_off(),
             self.memos.is_off(),
             self.translator.is_off(),

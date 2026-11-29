@@ -136,6 +136,7 @@ impl App {
         self.steer_gatherings();
         self.steer_router();
         self.steer_tunnel();
+        self.steer_hermes();
         self.steer_radio();
         self.steer_tilt();
         if self.is_pacing.change(self.ui.is_pacing()).is_some() {
@@ -314,6 +315,12 @@ impl App {
         self.parts.tunnel.want(self.ui.tunnel_service());
         if let Some(order) = self.host.requests.tunnel_order.take() {
             self.parts.tunnel.ask(order);
+        }
+    }
+
+    fn steer_hermes(&mut self) {
+        if let Some(order) = self.host.requests.hermes.take() {
+            self.parts.hermes.ask(order);
         }
     }
 

@@ -6,6 +6,7 @@ use crate::base::time::SECONDS_PER_MINUTE;
 use crate::cell::modem::Status;
 use crate::domain::chat::tools::Destination;
 use crate::domain::device::Part;
+use crate::domain::hermes::Report as HermesReport;
 use crate::domain::pokedex::Language;
 use crate::domain::router::{Report, Standing};
 use crate::domain::settings::{Setting, Settings, Tool, Value};
@@ -178,6 +179,18 @@ impl Ui {
         if let Some(has_config) = report.has_config {
             self.has_tunnel_config = Some(has_config);
         }
+    }
+
+    /// Takes whether the Hermes service's key is kept.
+    pub fn take_hermes_report(&mut self, report: &HermesReport) {
+        if let Some(has_key) = report.has_key {
+            self.has_hermes_key = Some(has_key);
+        }
+    }
+
+    /// Whether the Hermes service's key is kept, where the part last told.
+    pub const fn has_hermes_key(&self) -> Option<bool> {
+        self.has_hermes_key
     }
 
     /// How the device's own tunnel stands, where the part last told.
