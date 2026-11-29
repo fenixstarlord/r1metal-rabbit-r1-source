@@ -282,13 +282,30 @@ impl Ui {
         (self.paged_visible_room(paged), self.paged_height(paged), self.paged_offset(paged))
     }
 
+    pub(in crate::ui) fn reader_delete_area(&self) -> Option<Rect> {
+        self.does_reader_delete_show().then(|| self.rolls.stamps.delete_area(self.ruler.gap, self.ruler.under_bar()))
+    }
+
+    pub(in crate::ui) fn reader_delete_target(&self) -> Option<Rect> {
+        self.does_reader_delete_show().then(|| self.rolls.stamps.delete_target(self.ruler.gap, self.ruler.under_bar()))
+    }
+
+    // The room a text at rest fills: the foot leaves the delete icon its place, as it leaves a disc's.
+    fn reader_rest_room(&self) -> Rect {
+        let room = self.ruler.under_bar();
+        match self.reader_delete_area() {
+            Some(area) => self.room_down_to(room.y, area.y - self.ruler.gap),
+            None => room,
+        }
+    }
+
     pub(in crate::ui) fn read_max_scroll(&self) -> i32 {
-        max_scroll(self.reader.rows.height, self.ruler.under_bar())
+        max_scroll(self.reader.rows.height, self.reader_rest_room())
     }
 
     fn reader_offset(&self) -> i32 {
-        let lift =
-            if self.is_script_done() { self.room_lift(self.ruler.under_bar(), self.reader.rows.height) } else { 0 };
+        let room = self.reader_rest_room();
+        let lift = if self.is_script_done() { self.room_lift(room, self.reader.rows.height) } else { 0 };
         round(self.reader.room.scroll.at) - lift
     }
 
@@ -508,6 +525,13 @@ impl Ui {
     pub(in crate::ui) fn draw_scroll_mark(&self, pen: &mut Pen<'_, '_>) {
         if let Some(room) = self.text_room().filter(|_| self.look().list.has_arrow) {
             draw_scroll_mark(pen, &self.kit(), room);
+        }
+    }
+
+    pub(in crate::ui) fn draw_reader_delete(&self, pen: &mut Pen<'_, '_>) {
+        if let Some(area) = self.reader_delete_area() {
+            let within = self.ruler.under_bar();
+            self.rolls.stamps.draw_delete(pen, &self.kit(), within, area, self.reader.armed);
         }
     }
 

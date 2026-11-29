@@ -373,6 +373,7 @@ impl Ui {
             View::Clock { name, words, scale } => self.draw_clock_view(pen, name, &words, &scale),
             View::Text { name, words, room, keys } => {
                 self.draw_text_room(pen, room, keys, None);
+                self.draw_reader_delete(pen);
                 self.draw_bar(pen, name, &words);
             }
             View::Conversation { name, words, room, keys, is_lit } => {

@@ -769,6 +769,7 @@ impl Ui {
             self.depart(BACKWARD);
         }
         self.rolls.stamps.armed = None;
+        self.reader.armed = false;
         self.rolls.carousel.clear();
         self.close_screen();
         self.tree_home((!has_screen).then_some(now_ns));
@@ -810,7 +811,11 @@ impl Ui {
             return;
         }
         self.rolls.stamps.armed = None;
-        let parent = self.screen.and_then(Screen::parent);
+        self.reader.armed = false;
+        let parent = match self.screen {
+            Some(Screen::Reader) if self.reader.is_from_list => Some(Screen::Memos),
+            screen => screen.and_then(Screen::parent),
+        };
         if let Some(Screen::Roll(_)) = self.screen {
             (self.note, self.screen) = (None, parent);
             self.rolls.carousel.clear();

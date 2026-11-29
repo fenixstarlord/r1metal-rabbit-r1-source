@@ -230,7 +230,9 @@ writes no note's transcript or summary of its own any more. The notes app goes, 
 only speech's band up to 8 kHz: about 11 MB an hour, 22 MB for two hours, where 64 kbit/s took 58 MB (owner,
 2026-11-29). Once Speakr has transcribed a note, the R1 fetches Speakr's summary into it, which the note's
 page opens; a touch on the robot over it reads it aloud, as over a translation's summary (owner,
-2026-11-29). Check: a note's line goes from `PENDING` or `UPLOADING` to `TRANSCRIBING` to `TRANSCRIBED`, its
+2026-11-29). A click on a note that keeps a summary opens the summary at once, a `delete` icon at its foot
+(a first touch arms it, a second deletes the note), so the note's page is passed by (owner, 2026-11-29).
+Check: a note's line goes from `PENDING` or `UPLOADING` to `TRANSCRIBING` to `TRANSCRIBED`, its
 sound is gone from the R1 once uploaded, and its line stays after a restart; Speakr transcribes a note at
 the new rate as well as before; a transcribed note's page opens its summary, which a touch on the robot
 reads aloud.

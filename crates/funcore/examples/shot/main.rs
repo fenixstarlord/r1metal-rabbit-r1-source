@@ -194,7 +194,7 @@ const CAMERA_FAILED: &str = "call video camera failed";
 // A call's ending and a note show for a second: what is rendered of them stands half of that.
 const ENDING_FRAMES: u64 = NANOS_PER_SECOND / 2 / FRAME_NS;
 
-const SCREENS: [(&str, &[Step]); 102] = [
+const SCREENS: [(&str, &[Step]); 103] = [
     ("home", &[]),
     ("home alarm", &[]),
     ("home alarm offline", &[]),
@@ -211,7 +211,8 @@ const SCREENS: [(&str, &[Step]); 102] = [
     (RUNDOWN_DELETION, &TO_RUNDOWNS),
     ("settings", &[Open("SETTINGS")]),
     ("notes", &[Open("SPEAKR")]),
-    ("note", &[Open("SPEAKR"), Lines(1)]),
+    ("note", &[Open("SPEAKR"), Lines(3)]),
+    ("note summary", &[Open("SPEAKR"), Lines(1)]),
     ("power", &[Open("SETTINGS"), Open("POWER")]),
     ("pictures", &[Open("CAMERA"), Open("PICTURES")]),
     ("themes", &[Open("SETTINGS"), Open("THEMES")]),
@@ -795,13 +796,13 @@ fn known_entries() -> Vec<known::Entry> {
 }
 
 fn fake_notes() -> Vec<Memo> {
-    let memo = |(stem, seconds, _words, _summary): (&str, u64, Option<&str>, Option<&str>)| Memo {
+    let memo = |(stem, seconds, _words, summary): (&str, u64, Option<&str>, Option<&str>)| Memo {
         stem: stem.into(),
         seconds,
         has_sound: true,
         kept: None,
         words: None,
-        summary: None,
+        summary: summary.map(String::from),
         rundowns: Vec::new(),
     };
     NOTES.map(memo).into()

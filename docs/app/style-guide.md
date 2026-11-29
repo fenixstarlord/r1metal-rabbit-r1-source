@@ -317,7 +317,7 @@ The robot's numbers are design choices: every rest, weight, pose and time in `ui
 | Button, let go over another screen than the one it went down on | No click. A screen that came while the button was down, by a swipe, by the conversation or by the key window, takes nothing from the release: what the press was for is let go as a sleep lets it go (`Ui::let_go`), what chat recorded sent, what the browser, the Pokédex, the bell's list, the rundowns' or a Signal conversation recorded given up; a press at home whose screen another took opens nothing. |
 | Touch on the robot, lifted there | see 9 |
 | Touch on the conversation's camera icon, lifted there | opens the photo viewfinder over the conversation, for a photo for the robot; going back returns to it ([Interface](interface.md#chat)) |
-| Touch on a stamped icon, lifted there | arms it; a second touch acts; `send` acts at the first |
+| Touch on a stamped icon, lifted there | arms it; a second touch acts; `send` acts at the first. The `delete` icon at the foot of a note's summary in the reader follows the same rule, and a touch elsewhere, the wheel, a click or leaving disarms it ([Interface](interface.md#notes-and-texts)) |
 | Touch on home's battery, or on the foot of Rail's rail, with a cable attached, lifted there | A battery held at a computer port's ceiling below full is charged to full; one charging to full after such a touch is held where it is, green again. |
 | Touch on a key | types, when the finger lifts, the key it ends on; held, a character offers its other forms |
 | Touch anywhere else | Nothing. Lines, tiles, cards, palettes, thumbnails, docked icons and the clock's parts are worked by the wheel and the button; a finger moving over a screen where touch acts on lift changes nothing. |

@@ -45,6 +45,40 @@ impl Stamps {
         }
     }
 
+    pub(in crate::ui) fn delete_area(&self, gap: i32, area: Rect) -> Rect {
+        let side = self.trash.side as i32;
+        Rect::new(area.x + (area.w - side) / 2, area.bottom() - gap - side, side, side)
+    }
+
+    pub(in crate::ui) fn delete_target(&self, gap: i32, area: Rect) -> Rect {
+        let area = self.delete_area(gap, area);
+        Rect::new(area.x - gap, area.y - gap, area.w + 2 * gap, area.h + 2 * gap)
+    }
+
+    fn draw_stamp(
+        &self,
+        pen: &mut Pen<'_, '_>,
+        kit: &Kit<'_>,
+        kind: StampKind,
+        within: Rect,
+        (x, y): (i32, i32),
+        is_armed: bool,
+    ) {
+        let colour = if is_armed { kit.roles.alert } else { kit.roles.text };
+        pen.stamp(self.stamp(kind), within, x, y, colour);
+    }
+
+    pub(in crate::ui) fn draw_delete(
+        &self,
+        pen: &mut Pen<'_, '_>,
+        kit: &Kit<'_>,
+        within: Rect,
+        area: Rect,
+        is_armed: bool,
+    ) {
+        self.draw_stamp(pen, kit, StampKind::Trash, within, (area.x, area.y), is_armed);
+    }
+
     pub(in crate::ui) fn touched(
         &self,
         gap: i32,
@@ -68,10 +102,9 @@ impl Stamps {
         item: Option<usize>,
     ) {
         for &stamp in kind.stamps() {
-            let (x, y) = self.place(kit.ruler.gap, area, stamp);
+            let place = self.place(kit.ruler.gap, area, stamp);
             let is_armed = item.is_some_and(|item| self.armed == Some((item, stamp)));
-            let colour = if is_armed { kit.roles.alert } else { kit.roles.text };
-            pen.stamp(self.stamp(stamp), within, x, y, colour);
+            self.draw_stamp(pen, kit, stamp, within, place, is_armed);
         }
     }
 

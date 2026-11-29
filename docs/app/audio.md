@@ -59,7 +59,7 @@ The instructions: interpret only, never delegate, look up or answer; render each
 
 ## Reading aloud
 
-The `aloud` thread (`crates/impshell/src/aloud/`; pacing and state in `r1_funcore::domain::aloud`, protocol in `r1_funcore::openai::aloud`) reads a text aloud when the robot is touched over a news rundown, over a translation's summary or remarks, or over the page the browser shows (`aloud_script`, `does_read_aloud` in `ui/screen/aloud.rs`). Another touch pauses or resumes.
+The `aloud` thread (`crates/impshell/src/aloud/`; pacing and state in `r1_funcore::domain::aloud`, protocol in `r1_funcore::openai::aloud`) reads a text aloud when the robot is touched over a news rundown, over a note's or a translation's summary, over a translation's remarks, or over the page the browser shows (`aloud_script`, `does_read_aloud` in `ui/screen/aloud.rs`). Another touch pauses or resumes.
 
 1. The passages are the words of every block from the block at the top of the screen on, without Markdown marks, rules or the file's head, headings included (`Words::to_passages`, `sheet::body`); the browser's page is read without its links' numbers (`Page::to_spoken`).
 2. Key and network as above; WebSocket in `crates/impshell/src/openai/aloud.rs`. `session.update` sets `type` `realtime`, `output_modalities` `["audio"]`, effort `minimal`, the instructions without reasoning modules (`crates/funcore/assets/aloud/reader.txt`: read word for word in the passage's language, never translate, add nothing; each language of a mixed text in its own), no turn detection, 24 kHz output and the voice. Timeout: 15 s per read.

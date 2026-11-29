@@ -617,17 +617,22 @@ impl Ui {
     }
 
     fn open_memo(&mut self, at: usize) {
-        let Some(stem) = self.memos.entries.as_ref().and_then(|entries| entries.get(at)).map(|memo| memo.stem.clone())
-        else {
+        let Some(memo) = self.memos.entries.as_ref().and_then(|entries| entries.get(at)) else {
             return;
         };
-        self.depart(FORWARD);
+        let (stem, summary) = (memo.stem.clone(), body_of(memo, Text::Summary).map(|_| Text::Summary));
         self.memos.open_name = entry_name(self.memos.shelf, &stem);
         self.memos.open_entry = Some(stem);
         self.memos.sheet.begin();
         self.lay_sheet();
         self.stand_dial(0);
-        self.screen = Some(Screen::Memo);
+        match summary.filter(|_| self.memos.shelf == Shelf::Notes) {
+            Some(text) => self.open_reader(text, true),
+            None => {
+                self.depart(FORWARD);
+                self.screen = Some(Screen::Memo);
+            }
+        }
     }
 
     fn lay_sheet(&mut self) {
@@ -681,30 +686,34 @@ impl Ui {
             return;
         };
         self.memos.fault = None;
-        let shelf = self.memos.shelf;
         match self.page_lines().get(self.memos.sheet.selection).copied() {
             Some(PageLine::Play) => self.memos.requests.push(Request::Play(stem)),
-            Some(PageLine::Read(text)) => self.open_reader(text),
+            Some(PageLine::Read(text)) => self.open_reader(text, false),
             Some(PageLine::Send) => {
                 let seconds = self.current_memo().map_or(0, |memo| memo.seconds);
                 self.carry_to_signal(Enclosure::note(note_sound_path(&stem)), seconds, now_ns);
             }
-            Some(PageLine::Delete) => {
-                self.depart(BACKWARD);
-                if let Some(entries) = &mut self.memos.entries {
-                    entries.retain(|memo| memo.stem != stem);
-                    self.memos.grid.redeal();
-                    self.memos.grid.set_items(entries.len() + first_entry(shelf));
-                }
-                self.deal_memos();
-                (self.screen, self.memos.open_entry) = (Some(Screen::Memos), None);
-                self.react(Reaction::Shake, now_ns);
-                self.memos.requests.extend(shelf.summary_kind().map(|kind| Request::Delete(kind, stem.clone())));
-                if let Some(lapse) = lapse_of(shelf, stem) {
-                    self.ask_chat(Chore::Forget(lapse));
-                }
-            }
+            Some(PageLine::Delete) => self.delete_memo(stem, now_ns),
             None => {}
+        }
+    }
+
+    // Deletes an entry, its kept files and its line; the page and the reader both come back to the list.
+    pub(super) fn delete_memo(&mut self, stem: String, now_ns: u64) {
+        let shelf = self.memos.shelf;
+        self.memos.fault = None;
+        self.depart(BACKWARD);
+        if let Some(entries) = &mut self.memos.entries {
+            entries.retain(|memo| memo.stem != stem);
+            self.memos.grid.redeal();
+            self.memos.grid.set_items(entries.len() + first_entry(shelf));
+        }
+        self.deal_memos();
+        (self.screen, self.memos.open_entry, self.reader.armed) = (Some(Screen::Memos), None, false);
+        self.react(Reaction::Shake, now_ns);
+        self.memos.requests.extend(shelf.summary_kind().map(|kind| Request::Delete(kind, stem.clone())));
+        if let Some(lapse) = lapse_of(shelf, stem) {
+            self.ask_chat(Chore::Forget(lapse));
         }
     }
 
@@ -775,6 +784,150 @@ impl Ui {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::base::pixel::PixelFormat;
+    use crate::domain::aloud::ReadingSource;
+    use crate::domain::memos::state::Report;
+    use crate::input::Event;
+    use alloc::vec;
+
+    fn memo(stem: &str, summary: Option<&str>) -> Memo {
+        Memo {
+            stem: stem.into(),
+            seconds: 42,
+            has_sound: true,
+            kept: None,
+            words: None,
+            summary: summary.map(String::from),
+            rundowns: Vec::new(),
+        }
+    }
+
+    fn ui_with_notes() -> Ui {
+        let mut ui = Ui::new(480, 640, PixelFormat::XRGB8888, Vec::new());
+        ui.open_memos(Shelf::Notes);
+        let memos = vec![memo("20261012_190328", Some("## Decided\n\nShip sound.")), memo("20261011_083000", None)];
+        let _ = ui.take_memos_report(Report { listing: Some((Shelf::Notes, memos)), ..Report::default() }, 0);
+        ui
+    }
+
+    fn tap(ui: &mut Ui, (x, y): (i32, i32), now_ns: u64) {
+        ui.handle(Event::TouchAt { x, y }, now_ns);
+        ui.handle(Event::TouchUp, now_ns + 1);
+    }
+
+    #[test]
+    fn note_click_opens_summary_or_page() {
+        let mut ui = ui_with_notes();
+        ui.memos.grid.choose(1);
+        ui.pick_memo();
+        assert_eq!(ui.screen, Some(Screen::Reader), "a note with a summary opens it at once");
+        assert_eq!(ui.reader.text, Some(Text::Summary));
+        assert_eq!(ui.memos.open_entry.as_deref(), Some("20261012_190328"));
+
+        let mut ui = ui_with_notes();
+        ui.memos.grid.choose(2);
+        ui.pick_memo();
+        assert_eq!(ui.screen, Some(Screen::Memo), "a note with no summary opens its page");
+        assert_eq!(ui.reader.text, None);
+    }
+
+    #[test]
+    fn reader_back_returns_to_the_note_line() {
+        let mut ui = ui_with_notes();
+        ui.memos.grid.choose(1);
+        ui.pick_memo();
+        let line = ui.memos.grid.selection;
+        ui.go_back(0);
+        assert_eq!(ui.screen, Some(Screen::Memos), "back from a summary returns to the list");
+        assert_eq!(ui.memos.grid.selection, line, "on the note's own line");
+        assert!(ui.memos.open_entry.is_none());
+    }
+
+    #[test]
+    fn reader_delete_icon_only_over_a_note_summary() {
+        let mut ui = ui_with_notes();
+        ui.memos.grid.choose(1);
+        ui.pick_memo();
+        let (room, area) =
+            (ui.ruler.under_bar(), ui.reader_delete_area().expect("the icon shows over a note's summary"));
+        assert_eq!(area.bottom(), room.bottom() - ui.ruler.gap, "one gap in from the foot");
+        assert_eq!(area.middle().0, room.middle().0, "at the middle of the foot");
+        assert!(
+            ui.reader_delete_target().is_some_and(|target| {
+                target.contains(area.x, area.y) && target.contains(area.right() - 1, area.bottom() - 1)
+            }),
+            "the icon's area is where it is drawn"
+        );
+
+        let mut ui = ui_with_notes();
+        ui.memos.grid.choose(2);
+        ui.pick_memo();
+        assert_eq!(ui.screen, Some(Screen::Memo));
+        assert!(ui.reader_delete_area().is_none(), "a note's page has no icon");
+
+        let mut ui = Ui::new(480, 640, PixelFormat::XRGB8888, Vec::new());
+        ui.open_memos(Shelf::Talks);
+        let talks = vec![memo("20261015_101500", Some("## Said\n\nHello."))];
+        let _ = ui.take_memos_report(Report { listing: Some((Shelf::Talks, talks)), ..Report::default() }, 0);
+        ui.memos.grid.choose(1);
+        ui.pick_memo();
+        ui.act_on_memo(0);
+        assert_eq!((ui.screen, ui.reader.text), (Some(Screen::Reader), Some(Text::Summary)));
+        assert!(ui.reader_delete_area().is_none(), "only a note's summary has the icon");
+    }
+
+    #[test]
+    fn reader_delete_icon_arms_then_deletes() {
+        let mut ui = ui_with_notes();
+        ui.memos.grid.choose(1);
+        ui.pick_memo();
+        let (x, y) = ui.reader_delete_area().expect("the icon shows").middle();
+        tap(&mut ui, (x, y), 1);
+        assert!(ui.reader.armed, "the first touch arms the icon");
+        assert_eq!(ui.screen, Some(Screen::Reader), "nothing is deleted yet");
+        tap(&mut ui, (x, y), 3);
+        assert_eq!(ui.screen, Some(Screen::Memos), "the reader closes to the list");
+        assert!(!ui.reader.armed);
+        assert!(
+            ui.memos.entries.as_ref().is_some_and(|entries| entries.iter().all(|memo| memo.stem != "20261012_190328")),
+            "the note is gone from the list"
+        );
+        assert_eq!(
+            ui.take_memo_requests(),
+            [Request::Delete(SummaryKind::Note, "20261012_190328".into())],
+            "the note's folder is asked to be deleted"
+        );
+    }
+
+    #[test]
+    fn reader_delete_disarms() {
+        let mut ui = ui_with_notes();
+        ui.memos.grid.choose(1);
+        ui.pick_memo();
+        let (x, y) = ui.reader_delete_area().expect("the icon shows").middle();
+        tap(&mut ui, (x, y), 1);
+        tap(&mut ui, (x / 2, y / 2), 3);
+        assert!(!ui.reader.armed, "a touch elsewhere disarms the icon");
+        tap(&mut ui, (x, y), 5);
+        ui.handle(Event::Wheel(1), 6);
+        assert!(!ui.reader.armed, "the wheel disarms the icon");
+    }
+
+    #[test]
+    fn robot_reads_a_note_summary_aloud() {
+        let mut ui = ui_with_notes();
+        ui.memos.grid.choose(1);
+        ui.pick_memo();
+        assert!(ui.does_read_aloud());
+        let seat = ui.robot_seat();
+        let (x, y) = ((seat.x + seat.width / 2.0) as i32, (seat.y + seat.height / 2.0) as i32);
+        tap(&mut ui, (x, y), 1);
+        assert_eq!(
+            ui.reading_request(None).map(|request| request.source),
+            Some(ReadingSource::Text(Shelf::Notes)),
+            "a touch on the robot reads the summary aloud"
+        );
+    }
 
     #[test]
     fn brief_name() {

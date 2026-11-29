@@ -2,6 +2,7 @@ use super::bar::BarWords;
 use super::input::STEP_LINES;
 use super::memos::{Text, body_of, day_of, entry_name};
 use super::{BACKWARD, FORWARD, View};
+use crate::domain::shelf::Shelf;
 use crate::gfx::motion::Edge;
 use crate::ui::Ui;
 use crate::ui::screen::Screen;
@@ -14,6 +15,8 @@ pub(crate) struct Reader {
     pub(super) text: Option<Text>,
     pub(in crate::ui) rows: TextRows,
     pub(in crate::ui) room: TextRoom<(i32, usize, bool)>,
+    pub(super) is_from_list: bool,
+    pub(in crate::ui) armed: bool,
     entry_name: String,
     // The name of the text that is read.
     name: String,
@@ -30,13 +33,21 @@ impl Ui {
         STEP_LINES * self.ruler.small()
     }
 
-    pub(super) fn open_reader(&mut self, text: Text) {
+    pub(super) fn open_reader(&mut self, text: Text, is_from_list: bool) {
         self.depart(FORWARD);
         (self.reader.text, self.reader.room.at, self.reader.room.scroll) =
             (Some(text), 0, Edge::still(-self.read_step() as f32));
+        (self.reader.is_from_list, self.reader.armed) = (is_from_list, false);
         self.hush();
         self.lay_script();
         self.screen = Some(Screen::Reader);
+    }
+
+    // Whether the reader shows a note's summary, with the delete icon at its foot.
+    pub(in crate::ui) fn does_reader_delete_show(&self) -> bool {
+        self.screen == Some(Screen::Reader)
+            && self.memos.shelf == Shelf::Notes
+            && self.reader.text == Some(Text::Summary)
     }
 
     pub(super) fn script_text(&self) -> Option<&str> {

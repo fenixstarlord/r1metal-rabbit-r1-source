@@ -152,6 +152,9 @@ impl Ui {
         let Some(room) = self.shown_room() else {
             return;
         };
+        if room == TextRoomId::Reader {
+            self.reader.armed = false;
+        }
         let line_step = self.read_step();
         let swing = detents.signum() as f32 * SCROLLING.launch_speed(self.ruler.gap as f32);
         let (max_scroll, step, way) = match room {
@@ -191,6 +194,9 @@ impl Ui {
     fn lift_finger(&mut self, screen: Option<Screen>, armed: Option<(usize, Stamp)>, now_ns: u64) -> Option<Action> {
         let touch = self.touch.take().filter(|touch| !touch.is_spent)?;
         let span = (touch.start, touch.at);
+        if screen == Some(Screen::Reader) && !self.is_on_reader_delete(span) {
+            self.reader.armed = false;
+        }
         if self.is_on_unclip(span) {
             self.unattach_chat_photo();
             return None;
@@ -211,6 +217,7 @@ impl Ui {
             _ if self.is_on_battery(span) => return Some(Action::Charge),
             Some(Screen::Grid(kind)) => self.tap(kind, &touch, armed, now_ns),
             Some(Screen::Roll(Kind::Photo)) => self.tap_large(&touch, armed, now_ns),
+            Some(Screen::Reader) => self.tap_reader(&touch, now_ns),
             _ if self.on_keys(touch.start.1).is_some() => {
                 if let Some(id) = self.on_keys(touch.start.1)
                     && self.keyboard_mut(id).lift()
@@ -223,6 +230,22 @@ impl Ui {
             _ => {}
         }
         None
+    }
+
+    fn is_on_reader_delete(&self, (start, at): ((i32, i32), (i32, i32))) -> bool {
+        self.reader_delete_target().is_some_and(|area| area.contains(start.0, start.1) && area.contains(at.0, at.1))
+    }
+
+    // A touch on the reader's delete icon arms it, the next one deletes the note; a touch elsewhere disarms it.
+    fn tap_reader(&mut self, touch: &Touch, now_ns: u64) {
+        let is_on_icon = self.is_on_reader_delete((touch.start, touch.at));
+        if is_on_icon && self.reader.armed {
+            if let Some(stem) = self.memos.open_entry.clone() {
+                self.delete_memo(stem, now_ns);
+            }
+            return;
+        }
+        self.reader.armed = is_on_icon;
     }
 
     fn press(&mut self, now_ns: u64) {
@@ -398,7 +421,10 @@ impl Ui {
             Some(Screen::Rundown) => self.act_on_rundown(now_ns),
             Some(Screen::Volume) => self.choose_next_channel(),
             Some(Screen::Roll(Kind::Photo) | Screen::Brightness) => self.go_back(now_ns),
-            Some(Screen::Reader) => self.reader.room.scroll.speed -= SCROLLING.launch_speed(self.ruler.gap as f32),
+            Some(Screen::Reader) => {
+                self.reader.armed = false;
+                self.reader.room.scroll.speed -= SCROLLING.launch_speed(self.ruler.gap as f32);
+            }
             Some(Screen::Key) => return self.click_key(now_ns),
             None => return self.open(now_ns),
         }
