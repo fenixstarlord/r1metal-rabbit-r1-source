@@ -154,7 +154,14 @@ Results 2026-11-28, `hermes check` (`/health`, then a sessions call with the key
   96 to 160 ms and the key accepted in 117 to 182 ms, with single requests up to 8 s on that link.
 - After a sleep of 22 s and a wake on that WiFi: the network back after 4.5 s, the tunnel up after 5.0 s,
   and the first check that passed answered 6.5 s after the wake, the console asking once a second.
-- Not checked: a phone's hotspot on a carrier's network.
+- A phone's hotspot on its carrier's network, the R1's router the phone's: the tunnel up 1.1 s after the
+  network was asked for, the service in 148 to 496 ms (219 the median) and the key accepted in 160 to
+  1313 ms (292 the median) over more than 100 checks, none failed while the tunnel stood.
+- After a sleep of 16 s and a wake on the hotspot: the network back after 0.56 s, the tunnel up after
+  1.39 s, and the first byte of the first check that passed 2.2 s after the wake, the console asking every
+  half second.
+
+Phase 1 passed its check on 2026-11-28, but for LTE and the IPv6-only APN, which wait for the SIM.
 
 **2. Hermes conversation**
 The conversation speaks to Hermes while a Hermes address and key are kept; transcription and the spoken
