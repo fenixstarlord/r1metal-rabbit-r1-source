@@ -236,6 +236,16 @@ Check: a note's line goes from `PENDING` or `UPLOADING` to `TRANSCRIBING` to `TR
 sound is gone from the R1 once uploaded, and its line stays after a restart; Speakr transcribes a note at
 the new rate as well as before; a transcribed note's page opens its summary, which a touch on the robot
 reads aloud.
+Passed on the R1 2026-11-29 over the Hermes site's WiFi, the owner's checks and the agent's. The Speakr
+site's router has a WireGuard client for the R1 (tunnel address `172.16.2.2`, Speakr at `10.10.2.123:8899`)
+and the token has `upload` and `read`. `speakr check`: the tunnel up in 98 ms, the token accepted. A note
+of 8 s uploaded 830 ms after it ended, the tunnel down right after; Speakr said `SUMMARIZING`, then
+`COMPLETED` about 1.5 min after the upload. Under Speakr's takeover the owner saw a note's line go through
+its states and its sound deleted once Speakr had it (the agent found only its `_speakr.txt` left in its
+folder), the line staying until deleted. `speakr summary` fetched a transcribed note's summary through the
+tunnel, which went down 5.1 s after the answer (the linger). Not checked: a note over the hotspot (the
+owner's choice: live use will tell), a note recorded offline uploading later, how Speakr transcribes a note
+at 24 kbit/s, and by hand a summary opening at once, read aloud, and deleted from its icon.
 
 **6.** Moved: Strip is phase 10, the last (owner, 2026-11-28).
 
