@@ -8,6 +8,10 @@ use crate::storage::SaveFault;
 pub enum Cause {
     NoKey,
     Limit,
+    SpeakrToken,
+    SpeakrRefused,
+    SpeakrFull,
+    NoTunnel,
     NoNetwork,
     NoAnswer,
     Refused,
@@ -33,6 +37,10 @@ impl Cause {
         match fault {
             Fault::NoKey => Cause::NoKey,
             Fault::Limit => Cause::Limit,
+            Fault::SpeakrToken => Cause::SpeakrToken,
+            Fault::SpeakrRefused => Cause::SpeakrRefused,
+            Fault::SpeakrFull => Cause::SpeakrFull,
+            Fault::NoTunnel => Cause::NoTunnel,
             Fault::Offline(_) => Cause::NoNetwork,
             Fault::Refused(_) => Cause::Refused,
             Fault::Temporary(_) => temporary,
@@ -67,6 +75,10 @@ mod tests {
         let table = [
             (Fault::NoKey, Cause::NoKey),
             (Fault::Limit, Cause::Limit),
+            (Fault::SpeakrToken, Cause::SpeakrToken),
+            (Fault::SpeakrRefused, Cause::SpeakrRefused),
+            (Fault::SpeakrFull, Cause::SpeakrFull),
+            (Fault::NoTunnel, Cause::NoTunnel),
             (Fault::Offline(String::new()), Cause::NoNetwork),
             (Fault::Refused(String::new()), Cause::Refused),
             (Fault::Temporary(String::new()), Cause::NotPlayed),

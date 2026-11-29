@@ -115,9 +115,10 @@ pub struct Ui {
     modem: Option<crate::cell::modem::Status>,
     router: Option<crate::domain::router::Standing>,
     has_tunnel: Option<bool>,
-    tunnel_standing: Option<crate::domain::tunnel::Standing>,
-    has_tunnel_config: Option<bool>,
+    tunnel_standing: [Option<crate::domain::tunnel::Standing>; crate::domain::tunnel::Name::ALL.len()],
+    has_tunnel_config: [Option<bool>; crate::domain::tunnel::Name::ALL.len()],
     has_hermes_key: Option<bool>,
+    has_speakr_token: Option<bool>,
     current_session: Option<crate::domain::hermes::Kept>,
     session_profile: Option<crate::domain::hermes::Profile>,
     bells: screen::bell::Bells,
@@ -258,9 +259,10 @@ impl Ui {
             modem: None,
             router: None,
             has_tunnel: None,
-            tunnel_standing: None,
-            has_tunnel_config: None,
+            tunnel_standing: [None; crate::domain::tunnel::Name::ALL.len()],
+            has_tunnel_config: [None; crate::domain::tunnel::Name::ALL.len()],
             has_hermes_key: None,
+            has_speakr_token: None,
             current_session: None,
             session_profile: None,
             bells: screen::bell::Bells::new(),
@@ -426,6 +428,14 @@ impl Ui {
             return None;
         }
         self.settings.hermes_service.map(|address| *address.ip())
+    }
+
+    /// The Speakr service's address the other tunnel is wished for, none while the device sleeps.
+    pub fn speakr_service(&self) -> Option<Ipv4Addr> {
+        if !self.is_awake() {
+            return None;
+        }
+        self.settings.speakr_service.map(|address| *address.ip())
     }
 
     /// The device's uses since the last call, oldest first.

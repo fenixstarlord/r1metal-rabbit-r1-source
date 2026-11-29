@@ -11,6 +11,7 @@ const PAGES_EXTENSION: &str = "pdf";
 const WORDS_SUFFIX: &str = "_transcript";
 const REMARKS_SUFFIX: &str = "_conversation";
 const SUMMARY_SUFFIX: &str = "_summary";
+const SPEAKR_SUFFIX: &str = "_speakr";
 
 /// The directory of a kind's entries, each in a folder of its own.
 pub const fn directory(kind: SummaryKind) -> &'static str {
@@ -41,6 +42,11 @@ pub fn words_file(kind: SummaryKind, stem: &str) -> String {
 
 pub(crate) fn summary_file(stem: &str) -> String {
     format!("{stem}{SUMMARY_SUFFIX}.{TEXT_EXTENSION}")
+}
+
+/// A note's kept upload to Speakr: its Speakr id and the status the upload answered.
+pub(crate) fn speakr_file(stem: &str) -> String {
+    format!("{stem}{SPEAKR_SUFFIX}.txt")
 }
 
 pub(crate) fn pages_file(stem: &str) -> String {

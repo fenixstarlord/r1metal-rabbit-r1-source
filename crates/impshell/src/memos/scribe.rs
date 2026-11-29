@@ -2,20 +2,24 @@ use crate::backlog::Worker;
 use crate::media::recording::SoundFile;
 use crate::openai::Account;
 use crate::openai::{transcript, write};
+use crate::service::{Connection, Handle};
 use crate::storage::Data;
 use crate::sync::Board;
 use crate::sys;
-use crate::wifi::radio::NetworkDown;
-use crate::{clock, log};
+use crate::wifi::radio::{Hold, NetworkDown, Online};
+use crate::{clock, crypto, log};
 use r1_funcore::codec::aac;
+use r1_funcore::codec::http::READ_BYTES;
 use r1_funcore::domain::scribe::state::{Model, Report, State};
 use r1_funcore::domain::scribe::{self, Desk, Entry, Extent};
+use r1_funcore::domain::speakr::{self, UploadOutcome, UploadStep};
 use r1_funcore::gfx::palette::Roles;
 use r1_funcore::openai::fault::Fault;
 use r1_funcore::openai::ledger::SummaryKind;
 use r1_funcore::openai::summary::Summary;
 use r1_funcore::openai::transcript::Subject;
 use std::io;
+use std::net::SocketAddrV4;
 use std::os::fd::RawFd;
 use std::sync::Arc;
 use std::time::Instant;
@@ -24,6 +28,16 @@ struct Shared {
     board: Board<State>,
     data: Data,
     account: Account,
+    online: Online,
+    speakr: Handle,
+}
+
+impl Shared {
+    fn speakr_service(&self) -> Option<speakr::Service> {
+        let address = self.board.lock().speakr_address()?;
+        let token = self.speakr.secret().ok().flatten()?;
+        Some(speakr::Service::new(address, token))
+    }
 }
 
 struct EntryDesk<'a, 'b> {
@@ -83,6 +97,15 @@ impl Desk for EntryDesk<'_, '_> {
         self.shared.board.raise();
     }
 
+    fn speakr(&mut self) -> Option<speakr::Service> {
+        self.shared.speakr_service()
+    }
+
+    fn upload(&mut self, sound: &SoundFile, stem: &str, service: &speakr::Service) -> Result<UploadOutcome, Fault> {
+        let shared = self.shared;
+        self.worker.ask_last(|slot| upload_over(shared, slot, sound, stem, service))
+    }
+
     fn summarize(&mut self, kind: SummaryKind, words: &str) -> Result<Summary, Fault> {
         self.worker.ask_last(|slot| write::write_summary(&self.shared.account, slot, kind, words))
     }
@@ -92,11 +115,75 @@ impl Desk for EntryDesk<'_, '_> {
     }
 }
 
+fn wait_carry(shared: &Shared) -> bool {
+    let state = shared.board.lock();
+    if state.does_speakr_carry() {
+        return true;
+    }
+    shared.board.wait_while_within(state, speakr::CARRY_WAIT, |state| !state.does_speakr_carry())
+}
+
+fn send_sound(connection: &mut Connection, sound: &SoundFile) -> io::Result<()> {
+    let mut buffer = vec![0u8; READ_BYTES];
+    let mut offset = 0u64;
+    while offset < sound.length {
+        let count = sound.read_at(offset, &mut buffer)?;
+        if count == 0 {
+            break;
+        }
+        connection.send(&buffer[..count])?;
+        offset += count as u64;
+    }
+    Ok(())
+}
+
+fn upload_over(
+    shared: &Shared,
+    slot: &mut Option<Hold>,
+    sound: &SoundFile,
+    stem: &str,
+    service: &speakr::Service,
+) -> Result<UploadOutcome, Fault> {
+    if !wait_carry(shared) {
+        return Ok(UploadOutcome::NoTunnel);
+    }
+    let down = shared.online.keep(slot)?;
+    let boundary = crypto::random::<{ speakr::BOUNDARY_BYTES }>()
+        .ok_or_else(|| Fault::Temporary("no random bytes to part the upload with".into()))?;
+    let mut upload = speakr::Upload::new(service, stem, clock::offset(), boundary, sound.length)
+        .ok_or_else(|| Fault::Temporary("the note's name is no stamp".into()))?;
+    let mut connection =
+        shared.speakr.connect(service.address(), &down).map_err(|e| Fault::Temporary(e.to_string()))?;
+    loop {
+        match upload.next_step() {
+            UploadStep::Send(bytes) => {
+                if let Err(e) = connection.send(&bytes) {
+                    upload.take_error(e.to_string());
+                }
+            }
+            UploadStep::SendFile => {
+                if let Err(e) = send_sound(&mut connection, sound) {
+                    upload.take_error(e.to_string());
+                }
+            }
+            UploadStep::Read => match connection.read_head() {
+                Ok(_) => match connection.read_body() {
+                    Ok(body) => upload.take_status(connection.status(), &body),
+                    Err(e) => upload.take_error(e.to_string()),
+                },
+                Err(e) => upload.take_error(e.to_string()),
+            },
+            UploadStep::Done(outcome) => return Ok(outcome),
+        }
+    }
+}
+
 impl Shared {
     fn take_entry(&self, worker: &mut Worker<'_, State>) -> (Entry, bool) {
         let scan = || {
             let recording = self.board.lock().recording.clone();
-            scribe::scan(&self.data, recording.as_deref())
+            let has_speakr = self.speakr_service().is_some();
+            scribe::scan(&self.data, recording.as_deref(), has_speakr)
                 .inspect_err(|e| log!("scribe: looking for what is not written yet: {e}"))
                 .unwrap_or_default()
         };
@@ -128,12 +215,31 @@ fn run(shared: &Shared) -> ! {
 pub struct Scribe(Arc<Shared>);
 
 impl Scribe {
-    /// Starts the thread, idle until an entry needs writing, with entries on `data` and the model services through `account`.
-    pub fn start(data: Data, account: Account) -> io::Result<Scribe> {
-        let shared = Arc::new(Shared { board: Board::new(State::default())?, data, account });
+    /// Starts the thread, idle until an entry needs writing, with entries on `data`, the model services through `account` and Speakr through `speakr`.
+    pub fn start(data: Data, account: Account, online: Online, speakr: Handle) -> io::Result<Scribe> {
+        let shared = Arc::new(Shared { board: Board::new(State::default())?, data, account, online, speakr });
         let worker = Arc::clone(&shared);
         sys::spawn_background("scribe", move || run(&worker))?;
         Ok(Scribe(shared))
+    }
+
+    /// Takes the Speakr service's address the settings keep.
+    pub fn set_speakr_address(&self, address: Option<SocketAddrV4>) {
+        self.0.board.lock().set_speakr_address(address);
+    }
+
+    /// Takes whether the Speakr tunnel carries a request.
+    pub fn set_speakr_carries(&self, carries: bool) {
+        let mut state = self.0.board.lock();
+        if state.does_speakr_carry() != carries {
+            state.set_speakr_carries(carries);
+            self.0.board.notify();
+        }
+    }
+
+    /// True while an upload waits for the Speakr tunnel.
+    pub fn wants_speakr(&self) -> bool {
+        self.0.board.lock().wants_speakr()
     }
 
     /// Readable when the work on an entry moves on or ends.
@@ -186,7 +292,13 @@ mod tests {
     #[test]
     fn no_partition_no_write_no_hang() {
         let radio = without_networks();
-        let scribe = Scribe::start(Data::unusable(), Account::new(Data::unusable(), radio.online())).unwrap();
+        let scribe = Scribe::start(
+            Data::unusable(),
+            Account::new(Data::unusable(), radio.online()),
+            radio.online(),
+            Handle::new(r1_funcore::domain::tunnel::Name::Speakr, Data::unusable()),
+        )
+        .unwrap();
         let mut epoll = Epoll::with_fd(scribe.fd());
         scribe.want(true);
         scribe.add_new(SummaryKind::Talk, "20261012_190328".into());

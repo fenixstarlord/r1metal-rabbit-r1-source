@@ -13,7 +13,7 @@ use crate::cost::Cost;
 use crate::display::fb::Framebuffer;
 use crate::display::recorder::Recorder;
 use crate::gallery::Gallery;
-use crate::hermes::{Check, Hermes};
+use crate::hermes::Check;
 use crate::input::Inputs;
 use crate::magic::Magic;
 use crate::memos::Memos;
@@ -28,7 +28,9 @@ use crate::power::battery::Meter;
 use crate::power::sleep::Gate;
 use crate::router::Router;
 use crate::rundown::Rundown;
+use crate::service::Handle as ServiceHandle;
 use crate::signal::{Drafts, Signal};
+use crate::speakr::Check as SpeakrCheck;
 use crate::storage::Storage;
 use crate::storage::logs::Logs;
 use crate::storage::settings::Keeper;
@@ -47,7 +49,7 @@ use r1_funcore::domain::app::cycle::Cycle;
 use r1_funcore::domain::app::light::Light;
 use r1_funcore::domain::app::{self, Boost};
 use r1_funcore::domain::camera::CallPicture;
-use r1_funcore::domain::{device, hermes, magic, news, place, router, tunnel, uses};
+use r1_funcore::domain::{device, magic, news, place, router, service, tunnel, uses};
 use r1_funcore::gfx::panel::to_shape;
 use r1_funcore::gfx::refresh::REFRESH_NS;
 use r1_funcore::hw::power::alarm::Reason;
@@ -57,6 +59,9 @@ use r1_funcore::openai::key;
 use r1_funcore::storage::{CHAT, CHAT_PHOTOS, CHAT_PRIVATE, INTERFACE, NEWS, NOTES, PICTURES, TALKS, VIDEOS};
 use r1_funcore::ui::Ui;
 use r1_funcore::{cell, logs, signal, wifi};
+
+const HERMES_DIRECTORY: &str = service::directory(tunnel::Name::Hermes);
+const SPEAKR_DIRECTORY: &str = service::directory(tunnel::Name::Speakr);
 
 impl App {
     pub(super) fn start() -> App {
@@ -125,15 +130,20 @@ impl App {
         let router = require(&mut epoll, Epoll::add, Source::Router, router, Router::fd);
         let tunnel = Tunnel::start(tunnel::Name::Hermes, storage.within(&[tunnel::DIRECTORY]), online.clone());
         let tunnel = require(&mut epoll, Epoll::add, Source::Tunnel, tunnel, Tunnel::fd);
-        let hermes = Hermes::new(storage.within(&[hermes::DIRECTORY]));
+        let speakr_tunnel = Tunnel::start(tunnel::Name::Speakr, storage.within(&[tunnel::DIRECTORY]), online.clone());
+        let speakr_tunnel = require(&mut epoll, Epoll::add, Source::SpeakrTunnel, speakr_tunnel, Tunnel::fd);
+        let hermes = ServiceHandle::new(tunnel::Name::Hermes, storage.within(&[HERMES_DIRECTORY]));
         let check = Check::start(hermes.clone(), online.clone());
         let check = require(&mut epoll, Epoll::add, Source::Hermes, check, Check::fd);
+        let speakr = ServiceHandle::new(tunnel::Name::Speakr, storage.within(&[SPEAKR_DIRECTORY]));
+        let speakr_check = SpeakrCheck::start(speakr.clone(), storage.within(&[NOTES]), online.clone());
+        let speakr_check = require(&mut epoll, Epoll::add, Source::Speakr, speakr_check, SpeakrCheck::fd);
         let account = Account::new(storage.within(&[key::DIRECTORY]), online.clone());
         let rundown = require(&mut epoll, Epoll::add, Source::Rundown, Rundown::new(online.clone()), Rundown::fd);
         let keys = require(&mut epoll, Epoll::add, Source::Keys, Keys::start(account.clone()), Keys::fd);
         let magic = Magic::start(storage.within(&[magic::DIRECTORY, PICTURES]), account.clone());
         let magic = require(&mut epoll, Epoll::add, Source::Magic, magic, Magic::fd);
-        let scribe = Scribe::start(storage.within(&[NOTES, TALKS]), account.clone());
+        let scribe = Scribe::start(storage.within(&[NOTES, TALKS]), account.clone(), online.clone(), speakr);
         let scribe = require(&mut epoll, Epoll::add, Source::Scribe, scribe, Scribe::fd);
         let memos = Memos::start(storage.within(&[NOTES, TALKS, NEWS]));
         let memos = require(&mut epoll, Epoll::add, Source::Memos, memos, Memos::fd);
@@ -143,7 +153,7 @@ impl App {
         let editor = require(&mut epoll, Epoll::add, Source::Editor, editor, Editor::fd);
         let reader = require(&mut epoll, Epoll::add, Source::Aloud, Reader::start(account.clone()), Reader::fd);
         let chat_scope = storage.within(&[CHAT, CHAT_PRIVATE, NOTES, TALKS, NEWS, place::DIRECTORY]);
-        let chat = Chat::start(chat_scope, account.clone(), hermes.clone());
+        let chat = Chat::start(chat_scope, account.clone(), hermes);
         let chat = require(&mut epoll, Epoll::add, Source::Chat, chat, Chat::fd);
         let pokedex = Pokedex::start(account.clone(), online.clone(), format, ui.artwork_side());
         let pokedex = require(&mut epoll, Epoll::add, Source::Pokedex, pokedex, Pokedex::fd);
@@ -205,7 +215,9 @@ impl App {
                 radio,
                 router,
                 tunnel,
+                speakr_tunnel,
                 hermes: check,
+                speakr: speakr_check,
                 rundown,
                 account,
                 keys,

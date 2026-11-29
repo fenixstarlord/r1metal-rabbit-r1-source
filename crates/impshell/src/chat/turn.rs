@@ -1,6 +1,6 @@
 use super::{Robot, files, read};
-use crate::hermes::Connection;
 use crate::openai::chat::Conversation;
+use crate::service::Connection;
 use crate::voiced::{ChoreRunner, ReadyCheck, Shared, Worker};
 use crate::wifi::radio::{Hold, NetworkDown};
 use crate::{clock, log, sys, timekeeper};
@@ -134,7 +134,7 @@ impl Shared<Robot> {
         (conversation, down): (&mut Conversation, &NetworkDown),
     ) {
         let settings = self.settings();
-        let has_key = self.job.hermes.has_key().unwrap_or_else(|e| {
+        let has_key = self.job.hermes.has_secret().unwrap_or_else(|e| {
             log!("hermes: reading the kept key: {e}");
             false
         });
@@ -222,7 +222,7 @@ impl Shared<Robot> {
     }
 
     fn answer_hermes(&self, address: SocketAddrV4, profile: Profile, messages: Vec<Message>, down: &NetworkDown) {
-        let key = match self.job.hermes.key() {
+        let key = match self.job.hermes.secret() {
             Ok(Some(key)) => key,
             Ok(None) => {
                 self.fail(&Fault::NoKey);
@@ -234,7 +234,7 @@ impl Shared<Robot> {
                 return;
             }
         };
-        let session = match self.job.hermes.session(profile) {
+        let session = match crate::hermes::session(&self.job.hermes, profile) {
             Ok(session) => session,
             Err(e) => {
                 log!("hermes: reading the kept session: {e}");
@@ -264,7 +264,8 @@ impl Shared<Robot> {
                     Err(e) => turn.take_error(e.to_string()),
                 },
                 TurnStep::KeepSession(session) => {
-                    let result = self.job.hermes.keep_session(profile, &session).map_err(|e| e.to_string());
+                    let result =
+                        crate::hermes::keep_session(&self.job.hermes, profile, &session).map_err(|e| e.to_string());
                     turn.take_kept(result);
                 }
                 TurnStep::SendTurn(request) => {
@@ -282,7 +283,7 @@ impl Shared<Robot> {
                     Some((answer, sent)) => {
                         text = self.take_hermes_stream(answer, sent, &mut turn, &mut reply, &mut stream);
                     }
-                    None => turn.take_error(hermes::NO_ANSWER.to_string()),
+                    None => turn.take_error(r1_funcore::domain::service::NO_ANSWER.to_string()),
                 },
                 TurnStep::Done(result) => break result,
             }
@@ -359,7 +360,7 @@ impl Shared<Robot> {
             }
         }
         if !is_ended {
-            turn.take_error(hermes::NO_ANSWER.to_string());
+            turn.take_error(r1_funcore::domain::service::NO_ANSWER.to_string());
         }
         text
     }

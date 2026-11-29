@@ -2,8 +2,9 @@
 
 use crate::base::json::{escape, items, number_at, text_at, unescape, value_at};
 use crate::base::time::Moment;
-use crate::codec::http::{CLOSE, GET, NOT_FOUND, OK, POST, Target, UNAUTHORIZED, USER_AGENT, write_request};
+use crate::codec::http::{CLOSE, GET, NOT_FOUND, OK, POST, UNAUTHORIZED, USER_AGENT, write_request};
 use crate::domain::chat::message;
+use crate::domain::service::{self, NO_ANSWER, NO_REQUEST, NO_TUNNEL};
 use crate::domain::settings::Settings;
 use crate::openai::chat::answer::Event;
 use crate::openai::chat::request::content_parts;
@@ -17,17 +18,8 @@ use alloc::vec::Vec;
 use core::net::SocketAddrV4;
 use core::time::Duration;
 
-/// The key's directory under the data partition's private directory.
-pub const DIRECTORY: &str = ".r1metal/hermes";
-pub const FILE: &str = "key";
 /// The file the conversation's session is kept in.
 pub const SESSION_FILE: &str = "session";
-pub const NO_ADDRESS: &str = "no address is set";
-pub const NO_KEY: &str = "no key is kept";
-const NO_TUNNEL: &str = "the tunnel is not up";
-const NO_REQUEST: &str = "the request could not be made";
-pub const NO_ANSWER: &str = "the service did not answer";
-pub const GIVEN_LINE: &str = "hermes key (given)";
 const DEFAULT_PROFILE: &str = "post-assistant";
 const PROFILE_MOST: usize = 64;
 const SESSION_MOST: usize = 128;
@@ -101,17 +93,6 @@ fn to_profile_path(profile: Profile, suffix: &str) -> String {
 // True where the conversation's turn goes to Hermes, which needs an address and a kept key.
 pub fn speaks_hermes(settings: &Settings, has_key: bool) -> bool {
     settings.hermes_service.is_some() && has_key
-}
-
-/// The kept key's text: trimmed, as a line of its own.
-pub fn to_file_text(key: &str) -> String {
-    format!("{}\n", key.trim())
-}
-
-/// The trimmed key of a file's or a console line's text; none for an empty one or one with a control character.
-pub fn parse_key(text: &str) -> Option<&str> {
-    let key = text.trim();
-    (!key.is_empty() && !key.chars().any(char::is_control)).then_some(key)
 }
 
 // True for an id the path of a session's turn can hold.
@@ -284,12 +265,8 @@ fn read_created(status: u16, body: &[u8], title: &str) -> Result<Kept, String> {
 }
 
 // Target::parse takes only TLS, and the tunnel is the one way plain HTTP goes.
-fn to_target(address: SocketAddrV4, path: &str) -> Target {
-    Target { host: address.ip().to_string(), port: address.port(), path: path.to_string() }
-}
-
 fn to_request(address: SocketAddrV4, path: &str, key: Option<&str>) -> Option<Vec<u8>> {
-    let target = to_target(address, path);
+    let target = service::to_target(address, path);
     let bearer = key.map(to_bearer);
     let mut headers = vec![("User-Agent", USER_AGENT), ("Accept", JSON), ("Connection", CLOSE)];
     headers.extend(bearer.as_deref().map(|bearer| ("Authorization", bearer)));
@@ -297,7 +274,7 @@ fn to_request(address: SocketAddrV4, path: &str, key: Option<&str>) -> Option<Ve
 }
 
 fn to_post(address: SocketAddrV4, path: &str, key: &str, accept: &str, body: &[u8]) -> Option<Vec<u8>> {
-    let target = to_target(address, path);
+    let target = service::to_target(address, path);
     let bearer = to_bearer(key);
     let headers =
         [("User-Agent", USER_AGENT), ("Accept", accept), ("Content-Type", JSON), ("Authorization", bearer.as_str())];
@@ -934,42 +911,12 @@ impl State {
     }
 }
 
-/// The log line of a key the console handed over.
-pub fn to_kept_line() -> String {
-    format!("hermes: a key the console handed over is kept in {DIRECTORY}/{FILE}")
-}
-
-/// The log line of a key forgotten.
-pub fn to_forgotten_line() -> String {
-    "hermes: the key is kept no more".to_string()
-}
-
-/// The log line of a key that could not be kept.
-pub fn to_keep_failed_line(reason: &str) -> String {
-    format!("hermes: keeping a key the console handed over: {reason}")
-}
-
-/// The log line of a key that could not be forgotten.
-pub fn to_forget_failed_line(reason: &str) -> String {
-    format!("hermes: taking the key away: {reason}")
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
     const ADDRESS: SocketAddrV4 = SocketAddrV4::new(core::net::Ipv4Addr::new(10, 2, 0, 5), 8642);
     const MS: Duration = Duration::from_millis(1);
-
-    #[test]
-    fn key_text() {
-        assert_eq!(parse_key("  secret-key\n"), Some("secret-key"));
-        assert_eq!(parse_key(""), None, "an empty line is no key");
-        assert_eq!(parse_key(" \n "), None);
-        assert_eq!(parse_key("key\r\x00"), None, "nor does a control character belong in one");
-        assert_eq!(to_file_text(" secret-key "), "secret-key\n");
-        assert_eq!(parse_key(&to_file_text("secret-key")), Some("secret-key"));
-    }
 
     #[test]
     fn list_request_bytes() {
@@ -1184,7 +1131,7 @@ mod tests {
             "hermes: service ok in 45 ms, key accepted in 62 ms"
         );
         assert_eq!(Outcome::NoTunnel.to_log_line(), "hermes: the tunnel is not up");
-        assert_eq!(NO_ADDRESS, "no address is set");
+        assert_eq!(service::NO_ADDRESS, "no address is set");
     }
 
     #[test]

@@ -17,6 +17,7 @@ use r1_funcore::domain::recording::to_asked_line;
 use r1_funcore::domain::router::{Asker, Order};
 use r1_funcore::domain::scribe;
 use r1_funcore::domain::signal::auto::Limits;
+use r1_funcore::domain::tunnel::Name;
 use r1_funcore::domain::voice::Bid;
 use r1_funcore::domain::{app, bell, scene};
 use r1_funcore::gfx::palette::Roles;
@@ -267,6 +268,7 @@ impl App {
 
     fn steer_notes(&mut self) {
         let shelf = self.ui.shelf();
+        self.parts.scribe.set_speakr_address(self.ui.settings().speakr_service);
         self.parts.scribe.want(scribe::is_wanted(shelf));
         self.parts.editor.want(editor::is_wanted(shelf));
         if mem::take(&mut self.host.requests.edition) {
@@ -317,9 +319,18 @@ impl App {
 
     fn steer_tunnel(&mut self) {
         self.parts.tunnel.want(self.ui.tunnel_service());
-        if let Some(order) = self.host.requests.tunnel_order.take() {
-            self.parts.tunnel.ask(order);
+        if let Some((name, order)) = self.host.requests.tunnel_order.take() {
+            match name {
+                Name::Hermes => self.parts.tunnel.ask(order),
+                Name::Speakr => self.parts.speakr_tunnel.ask(order),
+            }
         }
+        if let Some(order) = self.host.requests.speakr.take() {
+            self.parts.speakr.ask(order);
+        }
+        let is_wanted = self.parts.scribe.wants_speakr() || self.parts.speakr.wants_tunnel();
+        let address = self.ui.speakr_service();
+        self.parts.speakr_tunnel.want(if is_wanted { address } else { None });
     }
 
     fn steer_hermes(&mut self) {

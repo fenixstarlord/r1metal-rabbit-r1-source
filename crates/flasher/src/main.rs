@@ -235,6 +235,10 @@ fn run(task: Task, choice: &link::Choice) -> Result<()> {
             let command = remote::ask_hermes_key()?;
             remote::send_or_run(&mut console()?, &command)
         }
+        Task::Sh { command } if command == [remote::SPEAKR, remote::SPEAKR_KEY] => {
+            let command = remote::ask_speakr_token()?;
+            remote::send_or_run(&mut console()?, &command)
+        }
         Task::Sh { command } if command == [remote::BATCH_ARGUMENT] => remote::run_batch(&mut console()?),
         Task::Sh { command } => {
             let command = remote::command(&command.join(" "))?;
@@ -270,7 +274,7 @@ fn after_help() -> String {
 fn verbs_help() -> String {
     let (verbs, debug) = (VERBS.join(", "), SHELL_VERBS.join(", "));
     format!(
-        "Verbs: {verbs}.\nWith the debug shell, which a build has unless told otherwise: {debug}.\n`r1 sh hermes key` asks for the Hermes key, not shown.\ndocs/firmware/console.md tells what each does."
+        "Verbs: {verbs}.\nWith the debug shell, which a build has unless told otherwise: {debug}.\n`r1 sh hermes key` asks for the Hermes key, and `r1 sh speakr key` for the Speakr token, not shown.\ndocs/firmware/console.md tells what each does."
     )
 }
 

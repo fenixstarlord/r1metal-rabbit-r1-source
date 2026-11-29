@@ -4,10 +4,11 @@ pub mod state;
 
 use crate::base::text::has_words;
 use crate::codec::aac::FRAME;
-use crate::domain::paper::names::{directory, folder, pages_file, sound_file, summary_file, words_file};
+use crate::domain::paper::names::{directory, folder, pages_file, sound_file, speakr_file, summary_file, words_file};
 use crate::domain::paper::pages::to_pages;
 use crate::domain::paper::sheet::{self, Subject};
 use crate::domain::shelf::Shelf;
+use crate::domain::speakr::{self, UploadOutcome};
 use crate::gfx::palette::Roles;
 use crate::openai::fault::Fault;
 use crate::openai::ledger::SummaryKind;
@@ -55,6 +56,10 @@ pub trait Desk {
         first: usize,
         count: usize,
     ) -> Result<String, Fault>;
+    // The Speakr service, where its address and token are kept.
+    fn speakr(&mut self) -> Option<speakr::Service>;
+    // Uploads a note's sound to Speakr, taking each step of `speakr::Upload`.
+    fn upload(&mut self, sound: &Self::Sound, stem: &str, service: &speakr::Service) -> Result<UploadOutcome, Fault>;
     // Books a note whose transcript is stored.
     fn book_note(&mut self);
     fn note_written(&mut self);
@@ -72,6 +77,7 @@ fn is_lacking<E>(
     kind: SummaryKind,
     stem: &str,
     recording: Option<&str>,
+    has_speakr: bool,
     mut has: impl FnMut(&str) -> Result<bool, E>,
 ) -> Result<bool, E> {
     if kind == SummaryKind::Note && recording == Some(stem) {
@@ -80,16 +86,19 @@ fn is_lacking<E>(
     if !has(&source_file(kind, stem))? {
         return Ok(false);
     }
+    if kind == SummaryKind::Note && has_speakr {
+        return Ok(!has(&speakr_file(stem))?);
+    }
     Ok(!has(&words_file(kind, stem))? || !has(&summary_file(stem))?)
 }
 
-/// The partition's entries that lack words or a summary and have their source, never the note being recorded.
-pub fn scan<F: Files>(mut files: F, recording: Option<&str>) -> Result<Vec<Entry>, F::Error> {
+/// The partition's entries that lack what they need and have their source, never the note being recorded.
+pub fn scan<F: Files>(mut files: F, recording: Option<&str>, has_speakr: bool) -> Result<Vec<Entry>, F::Error> {
     let mut entries = Vec::new();
     for kind in [SummaryKind::Note, SummaryKind::Talk] {
         for stem in files.names(directory(kind), Listed::Folders)? {
             let place = folder(kind, &stem);
-            if is_lacking(kind, &stem, recording, |name| files.has(&place, name))? {
+            if is_lacking(kind, &stem, recording, has_speakr, |name| files.has(&place, name))? {
                 entries.push((kind, stem));
             }
         }
@@ -100,6 +109,7 @@ pub fn scan<F: Files>(mut files: F, recording: Option<&str>) -> Result<Vec<Entry
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Need {
     Nothing,
+    Upload,
     Words,
     Summary,
 }
@@ -108,7 +118,10 @@ fn needs_summary(has_summary: bool, words: &str) -> bool {
     !has_summary && has_words(words)
 }
 
-fn need_of(kind: SummaryKind, words: Option<&str>, has_summary: bool) -> Need {
+fn need_of(kind: SummaryKind, words: Option<&str>, has_summary: bool, has_speakr: bool, has_upload: bool) -> Need {
+    if kind == SummaryKind::Note && has_speakr {
+        return if has_upload { Need::Nothing } else { Need::Upload };
+    }
     match words {
         None if kind == SummaryKind::Note => Need::Words,
         Some(words) if needs_summary(has_summary, words) => Need::Summary,
@@ -155,12 +168,34 @@ pub fn write_entry<F: Files, D: Desk>(mut files: F, desk: &mut D, entry: &Entry)
     let seconds = sound.as_ref().map_or(0, |sound| sound.1.seconds);
     let subject = Subject::from_entry(kind, stem, seconds);
     let has_summary = files.has(&place, &summary_name)?;
-    let need = need_of(kind, stored_words.as_deref(), has_summary);
+    let speakr = if kind == SummaryKind::Note { desk.speakr() } else { None };
+    let upload_name = speakr_file(stem);
+    let has_upload = speakr.is_some() && files.has(&place, &upload_name)?;
+    let need = need_of(kind, stored_words.as_deref(), has_summary, speakr.is_some(), has_upload);
     if need == Need::Nothing {
         return Ok(false);
     }
     // An entry deleted while a model has it is there no more when the answer comes, and gets nothing written: its folder is never made anew.
     let source = source_file(kind, stem);
+    if need == Need::Upload {
+        let (Some(service), Some((sound, _))) = (speakr.as_ref(), sound.as_ref()) else {
+            return Ok(false);
+        };
+        desk.set_model(Model::Uploading);
+        match desk.upload(sound, stem, service)? {
+            UploadOutcome::Uploaded { id, status } => {
+                let kept = speakr::Kept { id, status };
+                if !files.has(&place, &source)?
+                    || !files.put_into(&place, &upload_name, speakr::to_kept_text(&kept).as_bytes())?
+                {
+                    return Ok(false);
+                }
+                desk.note_written();
+                return Ok(true);
+            }
+            other => return Err(other.to_fault().unwrap_or_else(|| Fault::Temporary(other.to_log_line()))),
+        }
+    }
     let stay = desk.hold()?;
     let words = match (need, stored_words, &sound) {
         (Need::Words, _, Some((sound, extent))) => {
@@ -219,6 +254,8 @@ mod tests {
     struct Clerk {
         effects: Vec<String>,
         extent: Option<Extent>,
+        speakr: Option<speakr::Service>,
+        uploaded: Option<UploadOutcome>,
     }
 
     impl Desk for Clerk {
@@ -243,6 +280,15 @@ mod tests {
         fn transcribe_piece(&mut self, (): &(), (): &(), first: usize, count: usize) -> Result<String, Fault> {
             self.effects.push(format!("piece {first} {count}"));
             Ok("Words.".into())
+        }
+
+        fn speakr(&mut self) -> Option<speakr::Service> {
+            self.speakr.clone()
+        }
+
+        fn upload(&mut self, (): &(), stem: &str, _: &speakr::Service) -> Result<UploadOutcome, Fault> {
+            self.effects.push(format!("upload {stem}"));
+            self.uploaded.clone().ok_or(Fault::Temporary("no upload".into()))
         }
 
         fn book_note(&mut self) {
@@ -308,6 +354,50 @@ mod tests {
     }
 
     #[test]
+    fn writing_a_note_to_speakr() {
+        let place = "audio/notes/n";
+        let service = speakr::Service::new("10.3.0.7:8000".parse().unwrap(), "speakr-token".into());
+        let uploaded = UploadOutcome::Uploaded { id: 123, status: "PENDING".into() };
+        let mut disk = Disk::with_files(&[(place, "n.m4a")]);
+        let mut clerk =
+            Clerk { extent: Some(NOTE), speakr: Some(service), uploaded: Some(uploaded), ..Clerk::default() };
+        assert_eq!(write_entry(&mut disk, &mut clerk, &note()), Ok(true));
+        assert_eq!(clerk.effects, ["open n", "Uploading", "upload n", "written"], "no transcript and no summary");
+        assert_eq!(
+            disk.effects,
+            ["read n_transcript.md", "has n_summary.md", "has n_speakr.txt", "has n.m4a", "put n_speakr.txt"],
+            "the upload's id and status are kept in the note's folder"
+        );
+        let kept = disk.files.iter().find(|file| file.1 == "n_speakr.txt").unwrap();
+        assert_eq!(String::from_utf8(kept.2.clone()).unwrap(), "id 123\nstatus PENDING\n");
+    }
+
+    #[test]
+    fn writing_a_note_with_its_upload_kept() {
+        let place = "audio/notes/n";
+        let service = speakr::Service::new("10.3.0.7:8000".parse().unwrap(), "speakr-token".into());
+        let mut disk = Disk::with_files(&[(place, "n.m4a"), (place, "n_speakr.txt")]);
+        let mut clerk = Clerk { extent: Some(NOTE), speakr: Some(service), ..Clerk::default() };
+        assert_eq!(write_entry(&mut disk, &mut clerk, &note()), Ok(false));
+        assert_eq!(clerk.effects, ["open n"], "nothing more is asked of it");
+    }
+
+    #[test]
+    fn writing_a_note_speakr_refused() {
+        let place = "audio/notes/n";
+        let service = speakr::Service::new("10.3.0.7:8000".parse().unwrap(), "speakr-token".into());
+        let mut disk = Disk::with_files(&[(place, "n.m4a")]);
+        let mut clerk = Clerk {
+            extent: Some(NOTE),
+            speakr: Some(service),
+            uploaded: Some(UploadOutcome::TokenRefused),
+            ..Clerk::default()
+        };
+        assert_eq!(write_entry(&mut disk, &mut clerk, &note()), Err(Fault::SpeakrRefused), "a refused token stalls");
+        assert!(!disk.effects.iter().any(|effect| effect.starts_with("put")));
+    }
+
+    #[test]
     fn writing_a_complete_entry() {
         let place = "audio/notes/n";
         let mut disk = Disk::with_files(&[(place, "n.m4a"), (place, "n_transcript.md"), (place, "n_summary.md")]);
@@ -344,10 +434,18 @@ mod tests {
             ("audio/translations/t", "t_conversation.md"),
         ]);
         assert_eq!(
-            scan(&mut disk, Some("b")),
+            scan(&mut disk, Some("b"), false),
             Ok(vec![(SummaryKind::Note, "a".into()), (SummaryKind::Talk, "t".into())]),
             "of {NOTES} and {TALKS}"
         );
+        assert_eq!(
+            scan(&mut disk, Some("b"), true),
+            Ok(vec![(SummaryKind::Note, "a".into()), (SummaryKind::Talk, "t".into())]),
+            "with Speakr set a note lacking its upload is scanned too"
+        );
+        let mut uploaded = Disk::with_files(&[("audio/notes/a", "a.m4a"), ("audio/notes/a", "a_speakr.txt")]);
+
+        assert_eq!(scan(&mut uploaded, None, true), Ok(Vec::new()), "a note with its upload kept needs nothing");
     }
 
     #[test]
@@ -379,34 +477,40 @@ mod tests {
     #[test]
     fn lacking_entries() {
         let files = |names: &'static [&'static str]| move |name: &str| Ok::<bool, ()>(names.contains(&name));
-        type Case = (SummaryKind, &'static str, Option<&'static str>, &'static [&'static str]);
-        let table: [(Case, bool); 6] = [
-            ((SummaryKind::Note, "n", None, &["n.m4a"]), true),
-            ((SummaryKind::Note, "n", Some("n"), &["n.m4a"]), false),
-            ((SummaryKind::Note, "n", Some("o"), &["n.m4a", "n_transcript.md"]), true),
-            ((SummaryKind::Note, "n", None, &["n.m4a", "n_transcript.md", "n_summary.md"]), false),
-            ((SummaryKind::Talk, "t", None, &["t_summary.md"]), false),
-            ((SummaryKind::Talk, "t", Some("t"), &["t_conversation.md"]), true),
+        type Case = (SummaryKind, &'static str, Option<&'static str>, bool, &'static [&'static str]);
+        let table: [(Case, bool); 8] = [
+            ((SummaryKind::Note, "n", None, false, &["n.m4a"]), true),
+            ((SummaryKind::Note, "n", Some("n"), false, &["n.m4a"]), false),
+            ((SummaryKind::Note, "n", Some("o"), false, &["n.m4a", "n_transcript.md"]), true),
+            ((SummaryKind::Note, "n", None, false, &["n.m4a", "n_transcript.md", "n_summary.md"]), false),
+            ((SummaryKind::Note, "n", None, true, &["n.m4a"]), true),
+            ((SummaryKind::Note, "n", None, true, &["n.m4a", "n_speakr.txt"]), false),
+            ((SummaryKind::Talk, "t", None, false, &["t_summary.md"]), false),
+            ((SummaryKind::Talk, "t", Some("t"), false, &["t_conversation.md"]), true),
         ];
-        for ((kind, stem, recording, names), expected) in table {
-            assert_eq!(is_lacking(kind, stem, recording, files(names)), Ok(expected), "{stem} {names:?}");
+        for ((kind, stem, recording, has_speakr, names), expected) in table {
+            assert_eq!(is_lacking(kind, stem, recording, has_speakr, files(names)), Ok(expected), "{stem} {names:?}");
         }
-        assert_eq!(is_lacking(SummaryKind::Note, "n", None, |_| Err(())), Err(()));
+        assert_eq!(is_lacking(SummaryKind::Note, "n", None, false, |_| Err(())), Err(()));
     }
 
     #[test]
     fn words_before_summary() {
         let table = [
-            ((SummaryKind::Note, None, false), Need::Words),
-            ((SummaryKind::Note, None, true), Need::Words),
-            ((SummaryKind::Talk, None, false), Need::Nothing),
-            ((SummaryKind::Note, Some("Words."), false), Need::Summary),
-            ((SummaryKind::Talk, Some("- Hi"), true), Need::Nothing),
-            ((SummaryKind::Talk, Some(""), false), Need::Nothing),
-            ((SummaryKind::Talk, Some(" \n"), false), Need::Nothing),
+            ((SummaryKind::Note, None, false, false, false), Need::Words),
+            ((SummaryKind::Note, None, true, false, false), Need::Words),
+            ((SummaryKind::Talk, None, false, false, false), Need::Nothing),
+            ((SummaryKind::Note, Some("Words."), false, false, false), Need::Summary),
+            ((SummaryKind::Talk, Some("- Hi"), true, false, false), Need::Nothing),
+            ((SummaryKind::Talk, Some(""), false, false, false), Need::Nothing),
+            ((SummaryKind::Talk, Some(" \n"), false, false, false), Need::Nothing),
+            ((SummaryKind::Note, Some("Words."), false, true, false), Need::Upload),
+            ((SummaryKind::Note, None, true, true, false), Need::Upload),
+            ((SummaryKind::Note, None, true, true, true), Need::Nothing),
+            ((SummaryKind::Talk, None, true, true, true), Need::Nothing),
         ];
-        for ((kind, words, has_summary), need) in table {
-            assert_eq!(need_of(kind, words, has_summary), need);
+        for ((kind, words, has_summary, has_speakr, has_upload), need) in table {
+            assert_eq!(need_of(kind, words, has_summary, has_speakr, has_upload), need);
         }
         assert!(needs_summary(false, "Words.") && !needs_summary(true, "Words.") && !needs_summary(false, " \n"));
         assert_eq!(

@@ -29,18 +29,27 @@ pub fn to_hermes_answer(profile: Profile, address: Option<SocketAddrV4>, has_key
     format!("profile {profile}, {address}, {key}")
 }
 
-/// The answer to `tunnel hermes`: how the device's own tunnel stands and whether its config is kept.
-pub fn to_tunnel_answer(standing: Option<Standing>, has_config: Option<bool>) -> String {
-    let standing = standing.map_or_else(
-        || format!("{}: not yet told", Name::Hermes.to_tag()),
-        |standing| standing.to_log_line(Name::Hermes),
-    );
+/// The answer to `tunnel NAME`: how the device's own tunnel stands and whether its config is kept.
+pub fn to_tunnel_answer(name: Name, standing: Option<Standing>, has_config: Option<bool>) -> String {
+    let standing =
+        standing.map_or_else(|| format!("{}: not yet told", name.to_tag()), |standing| standing.to_log_line(name));
     let config = match has_config {
         Some(true) => "a config is kept",
         Some(false) => "no config is kept",
         None => "whether a config is kept is not yet told",
     };
     format!("{standing}; {config}")
+}
+
+/// The answer to `speakr`: the service's address kept or `none`, and whether a token is kept.
+pub fn to_speakr_answer(address: Option<SocketAddrV4>, has_token: Option<bool>) -> String {
+    let address = address.map_or_else(|| NONE.into(), |address| address.to_string());
+    let token = match has_token {
+        Some(true) => "a token is kept",
+        Some(false) => "no token is kept",
+        None => "whether a token is kept is not yet told",
+    };
+    format!("{address}, {token}")
 }
 
 pub(super) fn keep_refusal(reason: &str) -> String {
@@ -109,15 +118,28 @@ mod tests {
         );
         assert_eq!(
             [
-                to_tunnel_answer(Some(Standing::Up), Some(true)),
-                to_tunnel_answer(Some(Standing::Unset), Some(false)),
-                to_tunnel_answer(None, None),
+                to_tunnel_answer(Name::Hermes, Some(Standing::Up), Some(true)),
+                to_tunnel_answer(Name::Hermes, Some(Standing::Unset), Some(false)),
+                to_tunnel_answer(Name::Speakr, None, None),
             ],
             [
                 "tunnel hermes: up, the service's packets go through the tunnel; a config is kept",
                 "tunnel hermes: no config is kept, nothing is tried; no config is kept",
-                "tunnel hermes: not yet told; whether a config is kept is not yet told",
+                "tunnel speakr: not yet told; whether a config is kept is not yet told",
             ]
+        );
+        assert_eq!(
+            [
+                to_speakr_answer(Some("10.3.0.7:8000".parse::<SocketAddrV4>().unwrap()), Some(true)),
+                to_speakr_answer(Some("10.3.0.7:8000".parse::<SocketAddrV4>().unwrap()), Some(false)),
+                to_speakr_answer(None, None),
+            ],
+            [
+                "10.3.0.7:8000, a token is kept",
+                "10.3.0.7:8000, no token is kept",
+                "none, whether a token is kept is not yet told",
+            ],
+            "the address and whether a token is kept, never the token"
         );
     }
 

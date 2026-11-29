@@ -7,7 +7,7 @@ use crate::{Result, link, of, part, read};
 use nusb::DeviceInfo;
 use r1_funcore::base::code;
 use r1_funcore::base::file_names;
-use r1_funcore::domain::console::command::{Command, Hermes, READ_MOST};
+use r1_funcore::domain::console::command::{Command, Hermes, READ_MOST, Speakr};
 use r1_funcore::domain::console::shell::{EntryKind, parse_listing_line};
 use r1_funcore::domain::console::wire::{LINE_BYTES, ReplyLine};
 use r1_funcore::storage::safe::Passphrase;
@@ -23,15 +23,22 @@ pub const PASSPHRASE: &str = "passphrase";
 pub const HERMES: &str = "hermes";
 /// The word after `hermes` that asks for the service's key.
 pub const HERMES_KEY: &str = "key";
-// The word after `hermes key` that forgets the key, which a command may say.
+/// The verb that, given no argument, asks for the Speakr token and hands it to the device.
+pub const SPEAKR: &str = "speakr";
+/// The word after `speakr` that asks for the service's token.
+pub const SPEAKR_KEY: &str = "key";
+// The word after `hermes key` or `speakr key` that forgets the secret, which a command may say.
 const FORGET: &str = "forget";
 // The verb that, given nothing, sets the device's clocks to this computer's.
 const CLOCK: &str = "clock";
 const ASKS_PASSPHRASE: &str = "Passphrase of the R1's safe, not shown: ";
 const ASKS_HERMES_KEY: &str = "Hermes key, pasted or typed, not shown: ";
+const ASKS_SPEAKR_TOKEN: &str = "Speakr token, pasted or typed, not shown: ";
 const PASSPHRASE_IN_COMMAND: &str = "a passphrase is not given in a command, where it would stay in the shell's history: r1 sh passphrase asks for it, not shown";
 const HERMES_KEY_IN_COMMAND: &str = "a Hermes key is not given in a command, where it would stay in the shell's history: r1 sh hermes key asks for it, not shown";
+const SPEAKR_TOKEN_IN_COMMAND: &str = "a Speakr token is not given in a command, where it would stay in the shell's history: r1 sh speakr key asks for it, not shown";
 const NO_HERMES_KEY: &str = "no Hermes key given";
+const NO_SPEAKR_TOKEN: &str = "no Speakr token given";
 const BATCH_HEADER: &str = "$ ";
 const BATCH_FAILURE: &str = "! ";
 // Bytes sent in one `append`: as base64, four characters for every three bytes, they take half the line the device takes.
@@ -88,6 +95,13 @@ pub fn command(line: &str) -> Result<Command> {
     if is_hermes_key {
         return Err(HERMES_KEY_IN_COMMAND.into());
     }
+    let mut words = line.split_whitespace();
+    let is_speakr_key = words.next() == Some(SPEAKR)
+        && words.next() == Some(SPEAKR_KEY)
+        && words.next().is_none_or(|word| word != FORGET);
+    if is_speakr_key {
+        return Err(SPEAKR_TOKEN_IN_COMMAND.into());
+    }
     Command::parse(line).map_err(|e| e.message().into())
 }
 
@@ -103,13 +117,25 @@ pub fn ask_passphrase() -> Result<Command> {
 /// `r1 sh hermes key`: the Hermes key, asked for at a terminal without being shown, or a line of standard input where that is no terminal.
 pub fn ask_hermes_key() -> Result<Command> {
     let key = prompt::ask(ASKS_HERMES_KEY, |typed| match typed {
-        Some(text) => match r1_funcore::domain::hermes::parse_key(&text) {
+        Some(text) => match r1_funcore::domain::service::parse_secret(&text) {
             Some(key) => Ok(Attempt::Taken(key.to_string())),
             None => Ok(Attempt::Refused(NO_HERMES_KEY.into())),
         },
         None => Ok(Attempt::Refused(NO_HERMES_KEY.into())),
     })?;
     Ok(Command::Hermes(Hermes::Key(key)))
+}
+
+/// `r1 sh speakr key`: the Speakr token, asked for at a terminal without being shown, or a line of standard input where that is no terminal.
+pub fn ask_speakr_token() -> Result<Command> {
+    let token = prompt::ask(ASKS_SPEAKR_TOKEN, |typed| match typed {
+        Some(text) => match r1_funcore::domain::service::parse_secret(&text) {
+            Some(token) => Ok(Attempt::Taken(token.to_string())),
+            None => Ok(Attempt::Refused(NO_SPEAKR_TOKEN.into())),
+        },
+        None => Ok(Attempt::Refused(NO_SPEAKR_TOKEN.into())),
+    })?;
+    Ok(Command::Speakr(Speakr::Key(token)))
 }
 
 pub fn send_or_run(console: &mut Console, command: &Command) -> Result<()> {

@@ -79,6 +79,13 @@ impl SoundFile {
         Ok(bytes)
     }
 
+    /// Reads up to the buffer's length of the file's bytes at `offset`; none at its end.
+    pub fn read_at(&self, offset: u64, buffer: &mut [u8]) -> io::Result<usize> {
+        let at = offset.min(self.length);
+        let count = buffer.len().min((self.length - at) as usize);
+        self.file.read_at(&mut buffer[..count], at)
+    }
+
     /// Reads packet `number`, from 0, into `bytes`.
     pub fn packet(&self, number: usize, bytes: &mut Vec<u8>) -> io::Result<()> {
         read_sample(&self.file, self.length, &self.track.packets, number, bytes)

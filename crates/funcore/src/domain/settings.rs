@@ -3,6 +3,7 @@
 use super::hermes::Profile;
 use super::news::Edition;
 use super::pokedex::Language;
+use super::service;
 use crate::base::lines::{last_value, values};
 use crate::base::math::Scale;
 use crate::base::text::{OFF, ON, OR, parse_switch, switch_word, to_listing};
@@ -14,7 +15,7 @@ use crate::logs::Logging;
 use crate::openai::account::Terms;
 use crate::openai::models::{Effort, Model, Task, Thinking};
 use alloc::format;
-use alloc::string::{String, ToString};
+use alloc::string::String;
 use core::fmt::Write;
 use core::net::SocketAddrV4;
 use core::str::FromStr;
@@ -54,6 +55,7 @@ const KEY_USB_MODEM: &str = "usb_modem";
 const KEY_VPN: &str = "vpn";
 const KEY_HERMES: &str = "hermes";
 const KEY_HERMES_PROFILE: &str = "hermes_profile";
+const KEY_SPEAKR: &str = "speakr";
 const NONE: &str = "none";
 const SAID_AS_TEXT: &str = "text";
 const SAID_AS_VOICE: &str = "voice";
@@ -173,6 +175,8 @@ pub struct Settings {
     pub hermes_service: Option<SocketAddrV4>,
     /// The Hermes profile the conversation's turn speaks to.
     pub hermes_profile: Profile,
+    /// The Speakr service's address, which the other device's tunnel reaches.
+    pub speakr_service: Option<SocketAddrV4>,
 }
 
 impl Default for Settings {
@@ -204,6 +208,7 @@ impl Default for Settings {
             uses_tunnel: false,
             hermes_service: None,
             hermes_profile: Profile::default(),
+            speakr_service: None,
         }
     }
 }
@@ -221,17 +226,6 @@ fn parse_limit(word: &str) -> Option<Option<u16>> {
 
 fn limit_word(limit: Option<u16>) -> String {
     limit.map_or_else(|| NONE.into(), |dollars| format!("{dollars}"))
-}
-
-fn parse_address(word: &str) -> Option<Option<SocketAddrV4>> {
-    match word.trim() {
-        NONE => Some(None),
-        word => word.parse().ok().map(Some),
-    }
-}
-
-fn address_word(address: Option<SocketAddrV4>) -> String {
-    address.map_or_else(|| NONE.into(), |address| address.to_string())
 }
 
 fn parse_hour(word: &str) -> Option<Option<u8>> {
@@ -723,6 +717,7 @@ impl Settings {
             uses_tunnel: merge_field(self.uses_tunnel, default.uses_tunnel, stored.uses_tunnel),
             hermes_service: merge_field(self.hermes_service, default.hermes_service, stored.hermes_service),
             hermes_profile: merge_field(self.hermes_profile, default.hermes_profile, stored.hermes_profile),
+            speakr_service: merge_field(self.speakr_service, default.speakr_service, stored.speakr_service),
         }
     }
 
@@ -775,8 +770,9 @@ impl Settings {
             is_drive_shown: last_value(text, KEY_USB_DRIVE, switch).unwrap_or(default.is_drive_shown),
             is_modem: last_value(text, KEY_USB_MODEM, switch).unwrap_or(default.is_modem),
             uses_tunnel: last_value(text, KEY_VPN, switch).unwrap_or(default.uses_tunnel),
-            hermes_service: last_value(text, KEY_HERMES, parse_address).unwrap_or(default.hermes_service),
+            hermes_service: last_value(text, KEY_HERMES, service::parse_address).unwrap_or(default.hermes_service),
             hermes_profile: last_value(text, KEY_HERMES_PROFILE, Profile::parse).unwrap_or(default.hermes_profile),
+            speakr_service: last_value(text, KEY_SPEAKR, service::parse_address).unwrap_or(default.speakr_service),
         }
     }
 
@@ -821,8 +817,9 @@ impl Settings {
         line(KEY_USB_DRIVE, &switch_word(self.is_drive_shown));
         line(KEY_USB_MODEM, &switch_word(self.is_modem));
         line(KEY_VPN, &switch_word(self.uses_tunnel));
-        line(KEY_HERMES, &address_word(self.hermes_service));
+        line(KEY_HERMES, &service::address_word(self.hermes_service));
         line(KEY_HERMES_PROFILE, &self.hermes_profile.as_str());
+        line(KEY_SPEAKR, &service::address_word(self.speakr_service));
         text
     }
 
@@ -839,7 +836,7 @@ pub(crate) mod tests {
     use alloc::vec::Vec;
 
     // The lines of the settings the file of an earlier firmware lacks, as a new device has them.
-    pub(crate) const DEFAULT_TAIL: &str = "colours rail C\nlimit 25\nmodel robot gpt-6.1-terra high\nmodel recollection gpt-6.1-terra high\nmodel notes gpt-6.1-terra high\nmodel news gpt-6.1-terra high\nmodel auto gpt-6.1-terra high\nmodel web gpt-6.1-terra high\nmodel bell gpt-6.1-terra high\nmodel rundowns gpt-6.1-terra high\ntool web on\ntool device on\ntool notes on\ntool news on\ntool camera on\ntool signal off\nnews 8\nsignal_said text\nsignal_text off\npokedex en\ncellular off\nkeep_pin on\nusb_drive off\nusb_modem off\nvpn off\nhermes none\nhermes_profile post-assistant\n";
+    pub(crate) const DEFAULT_TAIL: &str = "colours rail C\nlimit 25\nmodel robot gpt-6.1-terra high\nmodel recollection gpt-6.1-terra high\nmodel notes gpt-6.1-terra high\nmodel news gpt-6.1-terra high\nmodel auto gpt-6.1-terra high\nmodel web gpt-6.1-terra high\nmodel bell gpt-6.1-terra high\nmodel rundowns gpt-6.1-terra high\ntool web on\ntool device on\ntool notes on\ntool news on\ntool camera on\ntool signal off\nnews 8\nsignal_said text\nsignal_text off\npokedex en\ncellular off\nkeep_pin on\nusb_drive off\nusb_modem off\nvpn off\nhermes none\nhermes_profile post-assistant\nspeakr none\n";
 
     fn nearest_brightness(percent: u32) -> u8 {
         BRIGHTNESS_SCALE.nearest(percent)
@@ -880,6 +877,7 @@ pub(crate) mod tests {
                 uses_tunnel: true,
                 hermes_service: Some("10.2.0.5:8080".parse().unwrap()),
                 hermes_profile: Profile::parse("laptop").unwrap(),
+                speakr_service: Some("10.3.0.7:8000".parse().unwrap()),
             },
             Settings {
                 brightness: 100,
@@ -979,6 +977,15 @@ pub(crate) mod tests {
         );
         assert_eq!(
             [
+                Settings::parse("speakr 10.3.0.7:8000\n").speakr_service,
+                Settings::parse("speakr none\n").speakr_service,
+                Settings::parse("speakr off\nspeakr a name\n").speakr_service,
+            ],
+            [Some("10.3.0.7:8000".parse().unwrap()), None, None],
+            "the other service's address, read as the first's"
+        );
+        assert_eq!(
+            [
                 Settings::parse("hermes_profile laptop\n").hermes_profile,
                 Settings::parse("hermes_profile post-assistant\nhermes_profile Bad\n").hermes_profile,
                 Settings::parse("hermes_profile\n").hermes_profile,
@@ -1062,6 +1069,7 @@ pub(crate) mod tests {
                 uses_tunnel: true,
                 hermes_service: Some("10.2.0.5:8080".parse().unwrap()),
                 hermes_profile: Profile::parse("laptop").unwrap(),
+                speakr_service: Some("10.3.0.7:8000".parse().unwrap()),
             },
         );
         assert_eq!(default.merge_stored(stored), stored);

@@ -11,6 +11,14 @@ pub enum Fault {
     NoKey,
     // The month's cost has reached the spending limit.
     Limit,
+    // No Speakr token is kept, or the one kept lacks the upload's scope.
+    SpeakrToken,
+    // The Speakr service refused the token.
+    SpeakrRefused,
+    // The Speakr service's quota is full.
+    SpeakrFull,
+    // The service's tunnel does not carry a request.
+    NoTunnel,
     // With the radio's reason.
     Offline(String),
     // Asking again would come to the same.
@@ -30,6 +38,10 @@ impl fmt::Display for Fault {
         match self {
             Fault::NoKey => write!(formatter, "no key to the services in {}/{}", key::DIRECTORY, key::FILE),
             Fault::Limit => formatter.write_str("the month's spending limit is reached"),
+            Fault::SpeakrToken => formatter.write_str("no usable Speakr token is kept"),
+            Fault::SpeakrRefused => formatter.write_str("the Speakr token is refused"),
+            Fault::SpeakrFull => formatter.write_str("the Speakr service's quota is full"),
+            Fault::NoTunnel => formatter.write_str("the tunnel is not up"),
             Fault::Offline(reason) => write!(formatter, "not in a network: {reason}"),
             Fault::Refused(reason) => write!(formatter, "refused: {reason}"),
             Fault::Temporary(reason) => formatter.write_str(reason),
@@ -49,11 +61,28 @@ impl Fault {
 
     // No more of such work is tried until a screen of it opens again.
     pub(crate) const fn is_stalling(&self) -> bool {
-        matches!(self, Fault::NoKey | Fault::Limit | Fault::Offline(_))
+        matches!(
+            self,
+            Fault::NoKey
+                | Fault::Limit
+                | Fault::SpeakrToken
+                | Fault::SpeakrRefused
+                | Fault::SpeakrFull
+                | Fault::NoTunnel
+                | Fault::Offline(_)
+        )
     }
 
     pub(crate) const fn is_permanent(&self) -> bool {
-        matches!(self, Fault::NoKey | Fault::Limit | Fault::Refused(_))
+        matches!(
+            self,
+            Fault::NoKey
+                | Fault::Limit
+                | Fault::SpeakrToken
+                | Fault::SpeakrRefused
+                | Fault::SpeakrFull
+                | Fault::Refused(_)
+        )
     }
 }
 
@@ -76,6 +105,10 @@ mod tests {
         let table = [
             (Fault::NoKey, (true, true), "no key to the services in .r1metal/openai/key"),
             (Fault::Limit, (true, true), "the month's spending limit is reached"),
+            (Fault::SpeakrToken, (true, true), "no usable Speakr token is kept"),
+            (Fault::SpeakrRefused, (true, true), "the Speakr token is refused"),
+            (Fault::SpeakrFull, (true, true), "the Speakr service's quota is full"),
+            (Fault::NoTunnel, (true, false), "the tunnel is not up"),
             (Fault::Offline("asleep".into()), (true, false), "not in a network: asleep"),
             (Fault::Refused("no".into()), (false, true), "refused: no"),
             (Fault::Temporary("gone".into()), (false, false), "gone"),

@@ -1,6 +1,6 @@
 //! The debug shell's denied paths, the gate the safe's passphrase opens, its path resolution and its listings.
 
-use super::command::{Command, READ_MOST, TunnelHermes};
+use super::command::{Command, DeviceTunnel, READ_MOST};
 use super::wire::Reply;
 use crate::base::code::unbase64;
 use crate::base::handoff::Orders;
@@ -156,7 +156,7 @@ impl State {
         self.check(command, false)?;
         match command {
             Command::Tunnel(code) => router::read_handover(code).map_err(Flaw::message),
-            Command::TunnelHermes(TunnelHermes::Keep(code)) => read_handover(code).map_err(Flaw::message),
+            Command::DeviceTunnel(DeviceTunnel::Keep(_, code)) => read_handover(code).map_err(Flaw::message),
             _ => Err(NOT_A_VERB),
         }
     }
@@ -330,11 +330,14 @@ mod tests {
         let mut state = State::default();
         let (stage, read) = (Command::Stage, Command::Read { path: "/a".into(), offset: 0, length: 1 });
         let tunnel = Command::Tunnel("W0ludGVyZmFjZV0K".into());
-        let hermes = Command::TunnelHermes(TunnelHermes::Keep("W0ludGVyZmFjZV0K".into()));
+        let hermes = Command::DeviceTunnel(DeviceTunnel::Keep(tunnel::Name::Hermes, "W0ludGVyZmFjZV0K".into()));
         assert!(state.is_kept(&stage) && state.is_kept(&Command::Commit) && !state.is_kept(&read));
         assert!(state.is_kept(&tunnel) && state.is_kept(&hermes), "and the ones that hand over a tunnel's config");
-        assert!(state.is_kept(&Command::TunnelHermes(TunnelHermes::Forget)));
-        assert!(!state.is_kept(&Command::TunnelHermes(TunnelHermes::Show)), "how it stands reads no file");
+        assert!(state.is_kept(&Command::DeviceTunnel(DeviceTunnel::Forget(tunnel::Name::Speakr))));
+        assert!(
+            !state.is_kept(&Command::DeviceTunnel(DeviceTunnel::Show(tunnel::Name::Hermes))),
+            "how it stands reads no file"
+        );
         assert_eq!((state.gate.begin(), state.gate.end(Ok(()))), (Ok(()), Ok(())));
         assert!(!state.is_kept(&stage) && !state.is_kept(&Command::Commit), "run once the gate is open");
         assert!(!state.is_kept(&tunnel) && !state.is_kept(&hermes));
@@ -368,14 +371,14 @@ mod tests {
         use crate::net::wireguard::config::tests::TEXT;
         let mut state = State::default();
         let tunnel = Command::Tunnel(base64(TEXT.as_bytes()));
-        let hermes = Command::TunnelHermes(TunnelHermes::Keep(base64(TEXT.as_bytes())));
+        let hermes = Command::DeviceTunnel(DeviceTunnel::Keep(tunnel::Name::Hermes, base64(TEXT.as_bytes())));
         assert_eq!(state.read_tunnel(&tunnel).err(), Some(LOCKED), "kept while the gate is shut");
         assert_eq!(state.read_tunnel(&hermes).err(), Some(LOCKED), "and the device's own tunnel's config");
         assert_eq!((state.gate.begin(), state.gate.end(Ok(()))), (Ok(()), Ok(())));
         assert!(state.read_tunnel(&tunnel).is_ok_and(|config| config.endpoint.port == 51820));
         assert!(state.read_tunnel(&hermes).is_ok_and(|config| config.endpoint.port == 51820));
         let clashing = TEXT.replace("10.2.0.2", "192.168.42.2");
-        let hermes = Command::TunnelHermes(TunnelHermes::Keep(base64(clashing.as_bytes())));
+        let hermes = Command::DeviceTunnel(DeviceTunnel::Keep(tunnel::Name::Hermes, base64(clashing.as_bytes())));
         assert!(
             state.read_tunnel(&hermes).is_ok(),
             "the device's own tunnel routes one service address, so the host's block is no clash for it"

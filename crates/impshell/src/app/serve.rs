@@ -70,7 +70,9 @@ impl App {
             Source::Radio => self.serve_radio(now),
             Source::Router => self.serve_router(now, pass),
             Source::Tunnel => self.serve_tunnel(pass),
+            Source::SpeakrTunnel => self.serve_speakr_tunnel(pass),
             Source::Hermes => self.serve_hermes(pass),
+            Source::Speakr => self.serve_speakr(pass),
             Source::Cell => {
                 if let Some(status) = self.parts.modem.latest().status {
                     self.cycle.note_change(self.ui.set_modem(status));
@@ -273,10 +275,34 @@ impl App {
 
     fn serve_tunnel(&mut self, pass: &mut Pass) {
         let report = self.parts.tunnel.latest();
-        self.ui.take_tunnel_report(&report);
+        self.ui.take_tunnel_report(r1_funcore::domain::tunnel::Name::Hermes, &report);
         // A config the console handed over is answered there; the window keeps the router's config alone.
         if let Some(result) = report.store {
             pass.add_power(self.host.answer_keep(result, &mut self.ui, self.parts.modem.is_usable()));
+        }
+    }
+
+    fn serve_speakr_tunnel(&mut self, pass: &mut Pass) {
+        let report = self.parts.speakr_tunnel.latest();
+        self.ui.take_tunnel_report(r1_funcore::domain::tunnel::Name::Speakr, &report);
+        if let Some(standing) = report.standing {
+            let carries = standing.carries();
+            self.parts.scribe.set_speakr_carries(carries);
+            self.parts.speakr.set_speakr_carries(carries);
+        }
+        if let Some(result) = report.store {
+            pass.add_power(self.host.answer_keep(result, &mut self.ui, self.parts.modem.is_usable()));
+        }
+    }
+
+    fn serve_speakr(&mut self, pass: &mut Pass) {
+        let report = self.parts.speakr.latest();
+        self.ui.take_speakr_report(&report);
+        if let Some(result) = report.store {
+            pass.add_power(self.host.answer_keep(result, &mut self.ui, self.parts.modem.is_usable()));
+        }
+        if let Some(outcome) = report.check.or(report.status) {
+            pass.add_power(self.host.answer_result(&outcome, &mut self.ui, self.parts.modem.is_usable()));
         }
     }
 
@@ -287,7 +313,7 @@ impl App {
             pass.add_power(self.host.answer_keep(result, &mut self.ui, self.parts.modem.is_usable()));
         }
         if let Some(outcome) = report.check {
-            pass.add_power(self.host.answer_check(&outcome, &mut self.ui, self.parts.modem.is_usable()));
+            pass.add_power(self.host.answer_result(&outcome, &mut self.ui, self.parts.modem.is_usable()));
         }
     }
 

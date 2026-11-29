@@ -35,6 +35,7 @@ use crate::power::sleep::Gate;
 use crate::router::Router;
 use crate::rundown::Rundown;
 use crate::signal::{Drafts, Signal};
+use crate::speakr::Check as SpeakrCheck;
 use crate::storage::logs::{self, Logs};
 use crate::storage::settings::Keeper;
 use crate::storage::{Storage, slots};
@@ -84,7 +85,8 @@ macro_rules! sources {
 sources! {
     Console, Uevent, Battery, Storage, Camera, Tilt, Gallery, Settings, Radio, Magic, Cost, Time, Logs, Suspend, Memos,
     Scribe, Talk, Editor, Aloud, Rundown, #[cfg(feature = "debug-shell")] Shell, About, Frames, Chat, Keys,
-    Pokedex, Signal, Drafts, Bell, Cell, Microphone, Web, Setter, Curator, Router, Tunnel, Hermes, Calls,
+    Pokedex, Signal, Drafts, Bell, Cell, Microphone, Web, Setter, Curator, Router, Tunnel, SpeakrTunnel, Hermes,
+    Speakr, Calls,
 }
 
 fn mark_slot(cmdline: &str) -> bool {
@@ -143,7 +145,9 @@ struct Parts {
     radio: Radio,
     router: Router,
     tunnel: Tunnel,
+    speakr_tunnel: Tunnel,
     hermes: Check,
+    speakr: SpeakrCheck,
     rundown: Rundown,
     account: Account,
     keys: Keys,
@@ -179,7 +183,9 @@ impl Parts {
             self.modem.is_off(),
             self.router.is_off(),
             self.tunnel.is_off(),
+            self.speakr_tunnel.is_off(),
             self.hermes.is_off(),
+            self.speakr.is_off(),
             self.rundown.is_off(),
             self.memos.is_off(),
             self.translator.is_off(),

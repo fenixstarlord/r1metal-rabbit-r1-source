@@ -22,13 +22,23 @@ const NO_ADDRESS: &str = "the peer has no address";
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Name {
     Hermes,
+    Speakr,
 }
 
 impl Name {
+    // Every tunnel the device keeps.
+    pub(crate) const ALL: [Name; 2] = [Name::Hermes, Name::Speakr];
+
+    // The named tunnel, none for a word that names none.
+    pub(super) fn parse(word: &str) -> Option<Name> {
+        Name::ALL.into_iter().find(|name| name.to_file_name() == word)
+    }
+
     /// The kept file's name.
     pub const fn to_file_name(self) -> &'static str {
         match self {
             Name::Hermes => "hermes",
+            Name::Speakr => "speakr",
         }
     }
 
@@ -36,6 +46,7 @@ impl Name {
     pub const fn to_tag(self) -> &'static str {
         match self {
             Name::Hermes => "tunnel hermes",
+            Name::Speakr => "tunnel speakr",
         }
     }
 
@@ -43,6 +54,15 @@ impl Name {
     pub const fn to_interface(self) -> &'static str {
         match self {
             Name::Hermes => "hermes0",
+            Name::Speakr => "speakr0",
+        }
+    }
+
+    // The tunnel's place among `Name::ALL`.
+    pub(crate) const fn to_index(self) -> usize {
+        match self {
+            Name::Hermes => 0,
+            Name::Speakr => 1,
         }
     }
 }
@@ -125,11 +145,17 @@ mod tests {
 
     #[test]
     fn name_paths_and_lines() {
-        let name = Name::Hermes;
-        assert_eq!((name.to_file_name(), name.to_tag(), name.to_interface()), ("hermes", "tunnel hermes", "hermes0"));
+        assert_eq!(
+            Name::ALL.map(|name| (name.to_file_name(), name.to_tag(), name.to_interface(), name.to_index())),
+            [("hermes", "tunnel hermes", "hermes0", 0), ("speakr", "tunnel speakr", "speakr0", 1),]
+        );
+        assert_eq!(
+            [Name::parse("hermes"), Name::parse("speakr"), Name::parse("TUNNEL"), Name::parse("tunnel")],
+            [Some(Name::Hermes), Some(Name::Speakr), None, None]
+        );
         assert_eq!(
             [Standing::Off, Standing::Unset, Standing::Joining, Standing::Shut, Standing::Up]
-                .map(|standing| standing.to_log_line(name)),
+                .map(|standing| standing.to_log_line(Name::Hermes)),
             [
                 "tunnel hermes: off",
                 "tunnel hermes: no config is kept, nothing is tried",
@@ -139,14 +165,22 @@ mod tests {
             ]
         );
         assert_eq!(
+            Standing::Up.to_log_line(Name::Speakr),
+            "tunnel speakr: up, the service's packets go through the tunnel"
+        );
+        assert_eq!(
             [Standing::Off, Standing::Unset, Standing::Joining, Standing::Shut, Standing::Up].map(Standing::carries),
             [false, false, false, true, true],
             "a shut tunnel carries a request while its session is made anew"
         );
-        assert_eq!(to_kept_line(name), "tunnel hermes: a config is kept in .r1metal/tunnel/hermes");
-        assert_eq!(to_forgotten_line(name), "tunnel hermes: the config is kept no more");
-        assert_eq!(to_unfound_line(name, "no such name"), "tunnel hermes: the peer is not reached: no such name");
-        assert_eq!(to_up_line(name, Duration::from_millis(1234)), "tunnel hermes: up after 1234 ms");
+        assert_eq!(to_kept_line(Name::Hermes), "tunnel hermes: a config is kept in .r1metal/tunnel/hermes");
+        assert_eq!(to_kept_line(Name::Speakr), "tunnel speakr: a config is kept in .r1metal/tunnel/speakr");
+        assert_eq!(to_forgotten_line(Name::Speakr), "tunnel speakr: the config is kept no more");
+        assert_eq!(
+            to_unfound_line(Name::Speakr, "no such name"),
+            "tunnel speakr: the peer is not reached: no such name"
+        );
+        assert_eq!(to_up_line(Name::Speakr, Duration::from_millis(1234)), "tunnel speakr: up after 1234 ms");
     }
 
     #[test]

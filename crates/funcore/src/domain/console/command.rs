@@ -5,6 +5,8 @@ use crate::base::time::offset;
 use crate::cell::at;
 use crate::cell::sim::Pin;
 use crate::domain::hermes::Profile;
+use crate::domain::service;
+use crate::domain::tunnel::Name;
 use crate::hw::power::Power;
 use crate::input::Event;
 use crate::input::pose::Pose;
@@ -16,7 +18,7 @@ use core::net::SocketAddrV4;
 use core::str::FromStr;
 
 /// The verbs of every firmware, as `r1 sh --help` names them.
-pub const VERBS: [&str; 20] = [
+pub const VERBS: [&str; 21] = [
     "ping",
     "reboot",
     "bootloader",
@@ -37,6 +39,7 @@ pub const VERBS: [&str; 20] = [
     "attach",
     "at",
     "hermes",
+    "speakr",
 ];
 /// The verbs of the debug shell.
 pub const SHELL_VERBS: [&str; 17] = [
@@ -129,12 +132,26 @@ pub enum Hermes {
     Check,
 }
 
-/// What `tunnel hermes` asks or hands over.
-#[derive(Clone, PartialEq, Eq, Debug)]
-pub enum TunnelHermes {
+/// What a device tunnel's verb asks or hands over.
+#[derive(Clone, PartialEq, Eq)]
+pub enum DeviceTunnel {
+    Show(Name),
+    Keep(Name, String),
+    Forget(Name),
+}
+
+/// What `speakr` asks or sets.
+#[derive(Clone, PartialEq, Eq)]
+pub enum Speakr {
     Show,
-    Keep(String),
-    Forget,
+    At(SocketAddrV4),
+    Off,
+    // A token handed over by the console, which the part keeps.
+    Key(String),
+    ForgetKey,
+    Check,
+    // The note whose kept upload is asked about.
+    Status(String),
 }
 
 #[derive(Clone, PartialEq, Eq)]
@@ -169,10 +186,12 @@ pub enum Command {
     Commit,
     // A tunnel's config as `wg-quick` takes it, in base64, which replaces any kept before; the router's thread keeps it.
     Tunnel(String),
-    // The device's own tunnel: how it stands, the config it keeps in place of any before, or the kept one forgotten.
-    TunnelHermes(TunnelHermes),
+    // A device's own tunnel: how it stands, the config it keeps in place of any before, or the kept one forgotten.
+    DeviceTunnel(DeviceTunnel),
     // The Hermes service's address, which the device's own tunnel reaches.
     Hermes(Hermes),
+    // The Speakr service's address, which the other device's tunnel reaches, its token, a check and an upload's status.
+    Speakr(Speakr),
     // Times a call's pictures coded and decoded, and each vector kernel against its plain body.
     Bench,
     Input(Event),
@@ -206,8 +225,9 @@ impl core::fmt::Debug for Command {
             Command::Unlock(_) => f.write_str("unlock (given)"),
             Command::Passphrase(_) => f.write_str("passphrase (given)"),
             Command::Tunnel(_) => f.write_str("tunnel (given)"),
-            Command::TunnelHermes(TunnelHermes::Keep(_)) => f.write_str("tunnel hermes (given)"),
+            Command::DeviceTunnel(DeviceTunnel::Keep(name, _)) => f.write_str(&format!("{} (given)", name.to_tag())),
             Command::Hermes(Hermes::Key(_)) => f.write_str("hermes key (given)"),
+            Command::Speakr(Speakr::Key(_)) => f.write_str("speakr key (given)"),
             Command::At(text) => write!(f, "at {}", at::name_of(text)),
             command => f.write_str(&command.encode()),
         }
@@ -319,14 +339,17 @@ impl Command {
             "passphrase" => Ok(Command::Passphrase(rest.into())),
             "stage" => no_argument(Command::Stage),
             "commit" => no_argument(Command::Commit),
-            "tunnel" => match rest {
-                "hermes" => Ok(Command::TunnelHermes(TunnelHermes::Show)),
-                "hermes forget" => Ok(Command::TunnelHermes(TunnelHermes::Forget)),
-                _ if rest.starts_with("hermes ") => match &rest["hermes ".len()..] {
-                    "" => Err(ParseError::MissingArgument),
-                    code => Ok(Command::TunnelHermes(TunnelHermes::Keep(code.to_string()))),
+            "tunnel" => match rest.split_once(' ') {
+                Some((word, "")) if Name::parse(word).is_some() => Err(ParseError::MissingArgument),
+                Some((word, sub)) => match (Name::parse(word), sub) {
+                    (Some(name), "forget") => Ok(Command::DeviceTunnel(DeviceTunnel::Forget(name))),
+                    (Some(name), code) => Ok(Command::DeviceTunnel(DeviceTunnel::Keep(name, code.to_string()))),
+                    (None, _) => path().map(Command::Tunnel),
                 },
-                _ => path().map(Command::Tunnel),
+                None => match Name::parse(rest) {
+                    Some(name) => Ok(Command::DeviceTunnel(DeviceTunnel::Show(name))),
+                    None => path().map(Command::Tunnel),
+                },
             },
             "bench" => no_argument(Command::Bench),
             "input" => {
@@ -382,12 +405,35 @@ impl Command {
                 _ if rest.starts_with("profile ") => Profile::parse(&rest["profile ".len()..])
                     .map(|profile| Command::Hermes(Hermes::Profile(profile)))
                     .ok_or(ParseError::UnexpectedArgument),
-                _ if rest.starts_with("key ") => crate::domain::hermes::parse_key(&rest["key ".len()..])
+                _ if rest.starts_with("key ") => service::parse_secret(&rest["key ".len()..])
                     .map(|key| Command::Hermes(Hermes::Key(key.into())))
                     .ok_or(ParseError::UnexpectedArgument),
                 address => address
                     .parse()
                     .map(|address| Command::Hermes(Hermes::At(address)))
+                    .map_err(|_| ParseError::UnexpectedArgument),
+            },
+            "speakr" => match rest {
+                "" => Ok(Command::Speakr(Speakr::Show)),
+                "off" => Ok(Command::Speakr(Speakr::Off)),
+                "check" => Ok(Command::Speakr(Speakr::Check)),
+                "key" => Err(ParseError::MissingArgument),
+                "key forget" => Ok(Command::Speakr(Speakr::ForgetKey)),
+                "status" => Err(ParseError::MissingArgument),
+                _ if rest.starts_with("status ") => {
+                    let stem = &rest["status ".len()..];
+                    if stem.is_empty() {
+                        Err(ParseError::MissingArgument)
+                    } else {
+                        Ok(Command::Speakr(Speakr::Status(stem.to_string())))
+                    }
+                }
+                _ if rest.starts_with("key ") => service::parse_secret(&rest["key ".len()..])
+                    .map(|token| Command::Speakr(Speakr::Key(token.into())))
+                    .ok_or(ParseError::UnexpectedArgument),
+                address => address
+                    .parse()
+                    .map(|address| Command::Speakr(Speakr::At(address)))
                     .map_err(|_| ParseError::UnexpectedArgument),
             },
             _ => Err(ParseError::UnknownVerb),
@@ -429,8 +475,9 @@ impl Command {
             | Command::Stage
             | Command::Commit
             | Command::Tunnel(_)
-            | Command::TunnelHermes(_)
+            | Command::DeviceTunnel(_)
             | Command::Hermes(_)
+            | Command::Speakr(_)
             | Command::Bench
             | Command::Input(_)
             | Command::Pose(_)
@@ -472,7 +519,7 @@ impl Command {
             Command::Stage
                 | Command::Commit
                 | Command::Tunnel(_)
-                | Command::TunnelHermes(TunnelHermes::Keep(_) | TunnelHermes::Forget)
+                | Command::DeviceTunnel(DeviceTunnel::Keep(..) | DeviceTunnel::Forget(_))
         )
     }
 
@@ -496,8 +543,9 @@ impl Command {
             | Command::Stage
             | Command::Commit
             | Command::Tunnel(_)
-            | Command::TunnelHermes(TunnelHermes::Keep(_))
+            | Command::DeviceTunnel(DeviceTunnel::Keep(..))
             | Command::Hermes(Hermes::Key(_) | Hermes::ForgetKey | Hermes::Check)
+            | Command::Speakr(Speakr::Key(_) | Speakr::ForgetKey | Speakr::Check | Speakr::Status(_))
             | Command::Bench => true,
             Command::Ping(_)
             | Command::Reboot
@@ -519,8 +567,9 @@ impl Command {
             | Command::Pin(_)
             | Command::Attach(_)
             | Command::At(_)
-            | Command::TunnelHermes(TunnelHermes::Show | TunnelHermes::Forget)
-            | Command::Hermes(Hermes::Show | Hermes::At(_) | Hermes::Off | Hermes::Profile(_)) => false,
+            | Command::DeviceTunnel(DeviceTunnel::Show(_) | DeviceTunnel::Forget(_))
+            | Command::Hermes(Hermes::Show | Hermes::At(_) | Hermes::Off | Hermes::Profile(_))
+            | Command::Speakr(Speakr::Show | Speakr::At(_) | Speakr::Off) => false,
         }
     }
 
@@ -553,9 +602,9 @@ impl Command {
             Command::Stage => "stage".into(),
             Command::Commit => "commit".into(),
             Command::Tunnel(code) => format!("tunnel {code}"),
-            Command::TunnelHermes(TunnelHermes::Show) => "tunnel hermes".into(),
-            Command::TunnelHermes(TunnelHermes::Keep(code)) => format!("tunnel hermes {code}"),
-            Command::TunnelHermes(TunnelHermes::Forget) => "tunnel hermes forget".into(),
+            Command::DeviceTunnel(DeviceTunnel::Show(name)) => name.to_tag().into(),
+            Command::DeviceTunnel(DeviceTunnel::Keep(name, code)) => format!("{} {code}", name.to_tag()),
+            Command::DeviceTunnel(DeviceTunnel::Forget(name)) => format!("{} forget", name.to_tag()),
             Command::Hermes(Hermes::Show) => "hermes".into(),
             Command::Hermes(Hermes::At(address)) => format!("hermes {address}"),
             Command::Hermes(Hermes::Off) => "hermes off".into(),
@@ -563,6 +612,13 @@ impl Command {
             Command::Hermes(Hermes::Key(key)) => format!("hermes key {key}"),
             Command::Hermes(Hermes::ForgetKey) => "hermes key forget".into(),
             Command::Hermes(Hermes::Check) => "hermes check".into(),
+            Command::Speakr(Speakr::Show) => "speakr".into(),
+            Command::Speakr(Speakr::At(address)) => format!("speakr {address}"),
+            Command::Speakr(Speakr::Off) => "speakr off".into(),
+            Command::Speakr(Speakr::Key(token)) => format!("speakr key {token}"),
+            Command::Speakr(Speakr::ForgetKey) => "speakr key forget".into(),
+            Command::Speakr(Speakr::Check) => "speakr check".into(),
+            Command::Speakr(Speakr::Status(stem)) => format!("speakr status {stem}"),
             Command::Bench => "bench".into(),
             Command::Input(Event::PttDown) => "input ptt down".into(),
             Command::Input(Event::PttUp) => "input ptt up".into(),
@@ -622,9 +678,12 @@ mod tests {
             Command::Stage,
             Command::Commit,
             Command::Tunnel("W0ludGVyZmFjZV0K".into()),
-            Command::TunnelHermes(TunnelHermes::Show),
-            Command::TunnelHermes(TunnelHermes::Keep("W0ludGVyZmFjZV0K".into())),
-            Command::TunnelHermes(TunnelHermes::Forget),
+            Command::DeviceTunnel(DeviceTunnel::Show(Name::Hermes)),
+            Command::DeviceTunnel(DeviceTunnel::Show(Name::Speakr)),
+            Command::DeviceTunnel(DeviceTunnel::Keep(Name::Hermes, "W0ludGVyZmFjZV0K".into())),
+            Command::DeviceTunnel(DeviceTunnel::Keep(Name::Speakr, "W0ludGVyZmFjZV0K".into())),
+            Command::DeviceTunnel(DeviceTunnel::Forget(Name::Hermes)),
+            Command::DeviceTunnel(DeviceTunnel::Forget(Name::Speakr)),
             Command::Hermes(Hermes::Show),
             Command::Hermes(Hermes::At("10.2.0.5:8642".parse().unwrap())),
             Command::Hermes(Hermes::Off),
@@ -632,6 +691,13 @@ mod tests {
             Command::Hermes(Hermes::Key("secret-key".into())),
             Command::Hermes(Hermes::ForgetKey),
             Command::Hermes(Hermes::Check),
+            Command::Speakr(Speakr::Show),
+            Command::Speakr(Speakr::At("10.3.0.7:8000".parse().unwrap())),
+            Command::Speakr(Speakr::Off),
+            Command::Speakr(Speakr::Key("speakr-token".into())),
+            Command::Speakr(Speakr::ForgetKey),
+            Command::Speakr(Speakr::Check),
+            Command::Speakr(Speakr::Status("20261016_140200".into())),
             Command::Bench,
             Command::Input(Event::PttDown),
             Command::Input(Event::PttUp),
@@ -691,14 +757,29 @@ mod tests {
             "nor a tunnel's config, which holds a key"
         );
         assert_eq!(
-            format!("{:?}", Command::TunnelHermes(TunnelHermes::Keep("W0ludGVyZmFjZV0K".into()))),
+            format!("{:?}", Command::DeviceTunnel(DeviceTunnel::Keep(Name::Hermes, "W0ludGVyZmFjZV0K".into()))),
             "tunnel hermes (given)",
             "nor the device's own tunnel's config"
+        );
+        assert_eq!(
+            format!("{:?}", Command::DeviceTunnel(DeviceTunnel::Keep(Name::Speakr, "W0ludGVyZmFjZV0K".into()))),
+            "tunnel speakr (given)",
+            "nor the Speakr tunnel's config"
         );
         assert_eq!(
             format!("{:?}", Command::Hermes(Hermes::Key("secret-key".into()))),
             "hermes key (given)",
             "nor the Hermes key it hands over"
+        );
+        assert_eq!(
+            format!("{:?}", Command::Speakr(Speakr::Key("speakr-token".into()))),
+            "speakr key (given)",
+            "nor the Speakr token"
+        );
+        assert_eq!(
+            format!("{:?}", Command::Speakr(Speakr::Status("20261016_140200".into()))),
+            "speakr status 20261016_140200",
+            "a status names only the note"
         );
         assert_eq!(
             format!("{:?}", Command::At("AT+CPIN=\"1234\"".into())),
@@ -738,11 +819,14 @@ mod tests {
         );
     }
 
-    const EVERY_VERB: [&str; 47] = [
+    const EVERY_VERB: [&str; 57] = [
         "tunnel W0ludGVyZmFjZV0K",
         "tunnel hermes",
         "tunnel hermes forget",
         "tunnel hermes W0ludGVyZmFjZV0K",
+        "tunnel speakr",
+        "tunnel speakr forget",
+        "tunnel speakr W0ludGVyZmFjZV0K",
         "hermes",
         "hermes 10.2.0.5:8642",
         "hermes off",
@@ -750,6 +834,13 @@ mod tests {
         "hermes key secret-key",
         "hermes key forget",
         "hermes check",
+        "speakr",
+        "speakr 10.3.0.7:8000",
+        "speakr off",
+        "speakr key speakr-token",
+        "speakr key forget",
+        "speakr check",
+        "speakr status 20261016_140200",
         "bench",
         "sum /a",
         "unlock opening",
@@ -796,6 +887,27 @@ mod tests {
     }
 
     #[test]
+    fn tunnel_names() {
+        let show = |name| Command::DeviceTunnel(DeviceTunnel::Show(name));
+        let keep = |name| Command::DeviceTunnel(DeviceTunnel::Keep(name, "W0ludGVyZmFjZV0K".into()));
+        let forget = |name| Command::DeviceTunnel(DeviceTunnel::Forget(name));
+        for name in Name::ALL {
+            let tag = name.to_tag();
+            assert_eq!(Command::parse(tag), Ok(show(name)));
+            assert_eq!(Command::parse(&format!("{tag} forget")), Ok(forget(name)));
+            assert_eq!(Command::parse(&format!("{tag} W0ludGVyZmFjZV0K")), Ok(keep(name)));
+            assert_eq!(show(name).encode(), tag);
+            assert_eq!(forget(name).encode(), format!("{tag} forget"));
+            assert_eq!(keep(name).encode(), format!("{tag} W0ludGVyZmFjZV0K"));
+        }
+        assert_eq!(
+            Command::parse("tunnel W0ludGVyZmFjZV0K"),
+            Ok(Command::Tunnel("W0ludGVyZmFjZV0K".into())),
+            "a config without a name is the router's"
+        );
+    }
+
+    #[test]
     fn file_verb_paths() {
         let pathless = ["dmesg", "unlock", "lock", "passphrase", "stage", "commit", "tunnel", "bench"];
         for (line, verb, command) in every_verb() {
@@ -812,7 +924,7 @@ mod tests {
                 Command::Stage
                     | Command::Commit
                     | Command::Tunnel(_)
-                    | Command::TunnelHermes(TunnelHermes::Keep(_) | TunnelHermes::Forget)
+                    | Command::DeviceTunnel(DeviceTunnel::Keep(..) | DeviceTunnel::Forget(_))
             );
             assert_eq!(command.needs_gate(), is_gated, "{line}");
         }
@@ -821,13 +933,15 @@ mod tests {
     #[test]
     fn thread_commands() {
         for (line, verb, command) in every_verb() {
-            let is_answered_here = matches!(command, Command::TunnelHermes(TunnelHermes::Show | TunnelHermes::Forget));
+            let is_answered_here =
+                matches!(command, Command::DeviceTunnel(DeviceTunnel::Show(_) | DeviceTunnel::Forget(_)));
             let needs_thread = (SHELL_VERBS.contains(&verb) && !is_answered_here)
                 || matches!(
                     command,
                     Command::Key(Some(_))
-                        | Command::TunnelHermes(TunnelHermes::Keep(_))
+                        | Command::DeviceTunnel(DeviceTunnel::Keep(..))
                         | Command::Hermes(Hermes::Key(_) | Hermes::ForgetKey | Hermes::Check)
+                        | Command::Speakr(Speakr::Key(_) | Speakr::ForgetKey | Speakr::Check | Speakr::Status(_))
                 );
             assert_eq!(command.needs_thread(), needs_thread, "{line}");
         }
@@ -896,6 +1010,12 @@ mod tests {
         assert_eq!(Command::parse("commit now"), Err(ParseError::UnexpectedArgument));
         assert_eq!(Command::parse("tunnel"), Err(ParseError::MissingArgument));
         assert_eq!(Command::parse("tunnel hermes "), Err(ParseError::MissingArgument));
+        assert_eq!(Command::parse("tunnel speakr "), Err(ParseError::MissingArgument));
+        assert_eq!(Command::parse("speakr nowhere"), Err(ParseError::UnexpectedArgument));
+        assert_eq!(Command::parse("speakr 10.3.0.7"), Err(ParseError::UnexpectedArgument));
+        assert_eq!(Command::parse("speakr key"), Err(ParseError::MissingArgument));
+        assert_eq!(Command::parse("speakr status"), Err(ParseError::MissingArgument));
+        assert_eq!(Command::parse("speakr status "), Err(ParseError::MissingArgument));
         assert_eq!(Command::parse("hermes nowhere"), Err(ParseError::UnexpectedArgument));
         assert_eq!(Command::parse("hermes 10.2.0.5"), Err(ParseError::UnexpectedArgument));
         assert_eq!(Command::parse("hermes 10.2.0.5:8642 now"), Err(ParseError::UnexpectedArgument));

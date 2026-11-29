@@ -5,14 +5,18 @@ use crate::{clock, log};
 use r1_funcore::cell::sim::Pin;
 #[cfg(feature = "debug-shell")]
 use r1_funcore::domain::console::answer::to_tunnel_answer;
-use r1_funcore::domain::console::answer::{key_answer, pong_answer, to_hermes_answer, to_record_answer};
+use r1_funcore::domain::console::answer::{
+    key_answer, pong_answer, to_hermes_answer, to_record_answer, to_speakr_answer,
+};
 #[cfg(feature = "debug-shell")]
-use r1_funcore::domain::console::command::TunnelHermes;
-use r1_funcore::domain::console::command::{Capabilities, Command, Hermes, Refusal, read_line};
+use r1_funcore::domain::console::command::DeviceTunnel;
+use r1_funcore::domain::console::command::{Capabilities, Command, Hermes, Refusal, Speakr, read_line};
 use r1_funcore::domain::console::queue::Queue;
 use r1_funcore::domain::console::wire::{Line, Reply, TOO_LONG};
-use r1_funcore::domain::hermes::{self as hermes_service, Order as HermesOrder};
+use r1_funcore::domain::hermes::Order as HermesOrder;
+use r1_funcore::domain::service;
 use r1_funcore::domain::settings::Settings;
+use r1_funcore::domain::speakr::Order as SpeakrOrder;
 use r1_funcore::domain::tunnel::{Order as TunnelOrder, Standing as TunnelStanding};
 use r1_funcore::hw::power::Power;
 use r1_funcore::input::Event;
@@ -32,8 +36,9 @@ pub(super) struct Requests {
     pub(super) record: Option<(bool, u64)>,
     pub(super) key: Option<String>,
     pub(super) tunnel: Option<Config>,
-    pub(super) tunnel_order: Option<TunnelOrder>,
+    pub(super) tunnel_order: Option<(r1_funcore::domain::tunnel::Name, TunnelOrder)>,
     pub(super) hermes: Option<HermesOrder>,
+    pub(super) speakr: Option<SpeakrOrder>,
     pub(super) pin: Option<Pin>,
     pub(super) attach: Option<bool>,
     pub(super) at: Vec<String>,
@@ -89,11 +94,11 @@ fn execute(
     let (needs_thread, power) = (command.needs_thread(), command.to_power());
     // A tunnel's config is read where the shell's gate is, and kept by its tunnel's thread.
     #[cfg(feature = "debug-shell")]
-    if let Command::Tunnel(_) | Command::TunnelHermes(TunnelHermes::Keep(_)) = &command {
+    if let Command::Tunnel(_) | Command::DeviceTunnel(DeviceTunnel::Keep(..)) = &command {
         match dispatch.shell.as_ref().map(|shell| shell.read_tunnel(&command)) {
             Some(Ok(config)) => {
-                if matches!(&command, Command::TunnelHermes(_)) {
-                    requests.tunnel_order = Some(TunnelOrder::Keep(config));
+                if let Command::DeviceTunnel(DeviceTunnel::Keep(name, _)) = &command {
+                    requests.tunnel_order = Some((*name, TunnelOrder::Keep(config)));
                 } else {
                     requests.tunnel = Some(config);
                 }
@@ -105,7 +110,7 @@ fn execute(
         return;
     }
     #[cfg(feature = "debug-shell")]
-    if let Command::TunnelHermes(TunnelHermes::Forget) = &command {
+    if let Command::DeviceTunnel(DeviceTunnel::Forget(name)) = &command {
         let checked = match dispatch.shell.as_ref() {
             Some(shell) => shell.check(&command),
             None => Err(Refusal::NoShellThread.message()),
@@ -114,7 +119,7 @@ fn execute(
             let _ = reply.err(reason);
             return;
         }
-        requests.tunnel_order = Some(TunnelOrder::Forget);
+        requests.tunnel_order = Some((*name, TunnelOrder::Forget));
         dispatch.queue.end_command(needs_thread, power, reply);
         return;
     }
@@ -168,24 +173,61 @@ fn execute(
                 let settings = ui.settings();
                 match settings.hermes_service {
                     None => {
-                        reply.err(hermes_service::NO_ADDRESS);
+                        reply.err(service::NO_ADDRESS);
                         return;
                     }
                     Some(address) => {
-                        let carries = ui.tunnel_standing().is_some_and(TunnelStanding::carries);
+                        let carries = ui
+                            .tunnel_standing(r1_funcore::domain::tunnel::Name::Hermes)
+                            .is_some_and(TunnelStanding::carries);
                         let profile = settings.hermes_profile;
                         requests.hermes = Some(HermesOrder::Check { address, profile, carries });
                     }
                 }
             }
         },
+        Command::Speakr(speakr) => match speakr {
+            Speakr::Show => {
+                reply.data(&to_speakr_answer(ui.settings().speakr_service, ui.has_speakr_token()));
+            }
+            Speakr::Off => {
+                requests.redraw |= ui.set_settings(Settings { speakr_service: None, ..ui.settings() });
+            }
+            Speakr::At(address) => {
+                requests.redraw |= ui.set_settings(Settings { speakr_service: Some(address), ..ui.settings() });
+            }
+            Speakr::Key(token) => requests.speakr = Some(SpeakrOrder::Keep(token)),
+            Speakr::ForgetKey => requests.speakr = Some(SpeakrOrder::Forget),
+            Speakr::Check => {
+                let settings = ui.settings();
+                match settings.speakr_service {
+                    None => {
+                        reply.err(service::NO_ADDRESS);
+                        return;
+                    }
+                    Some(address) => {
+                        let carries = ui
+                            .tunnel_standing(r1_funcore::domain::tunnel::Name::Speakr)
+                            .is_some_and(TunnelStanding::carries);
+                        requests.speakr = Some(SpeakrOrder::Check { address, carries });
+                    }
+                }
+            }
+            Speakr::Status(stem) => match ui.settings().speakr_service {
+                None => {
+                    reply.err(service::NO_ADDRESS);
+                    return;
+                }
+                Some(address) => requests.speakr = Some(SpeakrOrder::Status { address, stem }),
+            },
+        },
         #[cfg(feature = "debug-shell")]
-        Command::TunnelHermes(TunnelHermes::Show) => {
-            reply.data(&to_tunnel_answer(ui.tunnel_standing(), ui.has_tunnel_config()));
+        Command::DeviceTunnel(DeviceTunnel::Show(name)) => {
+            reply.data(&to_tunnel_answer(name, ui.tunnel_standing(name), ui.has_tunnel_config(name)));
         }
         // Read and checked before the match, where the shell's gate is.
         #[cfg(feature = "debug-shell")]
-        Command::TunnelHermes(TunnelHermes::Forget | TunnelHermes::Keep(_)) => {}
+        Command::DeviceTunnel(DeviceTunnel::Forget(_) | DeviceTunnel::Keep(..)) => {}
         Command::Key(Some(key)) => requests.key = Some(key),
         Command::Pin(pin) => requests.pin = Some(pin),
         Command::Attach(is_on) => requests.attach = Some(is_on),
@@ -272,8 +314,8 @@ impl Host {
         run_lines(port, ui, (requests, dispatch), (*is_recordable, is_cell_usable))
     }
 
-    // Answers the host what a Hermes check came to, and runs the lines that waited behind it.
-    pub(super) fn answer_check(
+    // Answers the host what a check or a status came to, and runs the lines that waited behind it.
+    pub(super) fn answer_result(
         &mut self,
         outcome: &Result<String, String>,
         ui: &mut Ui,

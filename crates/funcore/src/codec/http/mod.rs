@@ -14,7 +14,7 @@ pub(crate) use head::{
 };
 pub use idle::{Idle, take_idle};
 pub use request::{GET, POST, should_retry, write_request};
-pub(crate) use request::{HEAD, PATCH, PUT};
+pub(crate) use request::{HEAD, PATCH, PUT, write_request_head};
 pub use target::Target;
 pub(crate) use target::{SCHEME, parse_authority};
 

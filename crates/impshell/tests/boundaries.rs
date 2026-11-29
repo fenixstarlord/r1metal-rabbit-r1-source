@@ -98,7 +98,7 @@ const CORE_LAYERS: [&[&str]; 8] = [
     &["ui"],
 ];
 // Those of impshell's, the features one layer.
-const SHELL_LAYERS: [&[&str]; 17] = [
+const SHELL_LAYERS: [&[&str]; 18] = [
     &["sys"],
     &["sync"],
     &["pool", "crew"],
@@ -111,7 +111,8 @@ const SHELL_LAYERS: [&[&str]; 17] = [
     &["cell"],
     &["wifi"],
     &["net"],
-    &["openai", "timekeeper", "hermes"],
+    &["service"],
+    &["openai", "timekeeper", "hermes", "speakr"],
     &["backlog", "voiced"],
     &[
         "about",

@@ -31,6 +31,10 @@ pub(super) const fn cause_word(cause: Cause) -> &'static str {
     match cause {
         Cause::NoKey => "NO OPENAI KEY",
         Cause::Limit => "LIMIT REACHED",
+        Cause::SpeakrToken => "NO SPEAKR TOKEN",
+        Cause::SpeakrRefused => "TOKEN REFUSED",
+        Cause::SpeakrFull => "SPEAKR FULL",
+        Cause::NoTunnel => "NO TUNNEL",
         Cause::NoNetwork => "NO NETWORK",
         Cause::NoAnswer => "NO ANSWER",
         Cause::Refused => "REFUSED",
@@ -93,5 +97,18 @@ pub(super) const fn theme_summary(theme: Theme) -> &'static str {
         Theme::Terminal => "MENUS MADE OF TYPE",
         Theme::Companion => "THE ROBOT LEADS",
         Theme::Rail => "THE RAIL KEEPS YOUR PLACE",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn speakr_faults_say_what_failed() {
+        assert_eq!(
+            [Cause::SpeakrToken, Cause::SpeakrRefused, Cause::SpeakrFull, Cause::NoTunnel].map(cause_word),
+            ["NO SPEAKR TOKEN", "TOKEN REFUSED", "SPEAKR FULL", "NO TUNNEL"]
+        );
     }
 }

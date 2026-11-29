@@ -1,5 +1,6 @@
 use super::Target;
 use alloc::format;
+use alloc::string::String;
 use alloc::vec::Vec;
 
 pub const GET: &str = "GET";
@@ -14,8 +15,8 @@ pub fn should_retry(is_reused: bool, is_closed: bool, is_sent: bool, method: &st
     is_reused && is_closed && (!is_sent || method == GET)
 }
 
-/// The bytes of a request; none if a header would break out of its line.
-pub fn write_request(method: &str, target: &Target, headers: &[(&str, &str)], body: &[u8]) -> Option<Vec<u8>> {
+// The head of a request, its body apart; the body's length is told where the request carries one.
+fn write_head(method: &str, target: &Target, headers: &[(&str, &str)], body_length: Option<usize>) -> Option<String> {
     let has_break = |text: &str| text.contains(['\r', '\n']);
     if has_break(method) || headers.iter().any(|(name, value)| has_break(name) || has_break(value) || name.is_empty()) {
         return None;
@@ -24,11 +25,28 @@ pub fn write_request(method: &str, target: &Target, headers: &[(&str, &str)], bo
     for (name, value) in headers {
         text += &format!("{name}: {value}\r\n");
     }
-    if !body.is_empty() || METHODS_WITH_BODY.contains(&method) {
-        text += &format!("Content-Length: {}\r\n", body.len());
+    if let Some(length) = body_length {
+        text += &format!("Content-Length: {length}\r\n");
     }
     text += "\r\n";
+    Some(text)
+}
+
+/// The bytes of a request; none if a header would break out of its line.
+pub fn write_request(method: &str, target: &Target, headers: &[(&str, &str)], body: &[u8]) -> Option<Vec<u8>> {
+    let length = (!body.is_empty() || METHODS_WITH_BODY.contains(&method)).then_some(body.len());
+    let text = write_head(method, target, headers, length)?;
     Some([text.as_bytes(), body].concat())
+}
+
+/// The bytes of a request's head whose body is sent after it, with the body's length.
+pub(crate) fn write_request_head(
+    method: &str,
+    target: &Target,
+    headers: &[(&str, &str)],
+    body_length: usize,
+) -> Option<Vec<u8>> {
+    Some(write_head(method, target, headers, Some(body_length))?.into_bytes())
 }
 
 #[cfg(test)]
@@ -55,6 +73,11 @@ mod tests {
         assert_eq!(
             (write_request("GET", &target, &[("", "a")], &[]), write_request("GET\n", &target, &[], &[])),
             (None, None)
+        );
+        assert_eq!(
+            write_request_head("POST", &target, &[("Content-Type", "multipart/form-data; boundary=B")], 9).unwrap(),
+            b"POST /a?b=c HTTP/1.1\r\nHost: example.org:8443\r\nContent-Type: multipart/form-data; boundary=B\r\nContent-Length: 9\r\n\r\n",
+            "a body sent apart is counted in the head"
         );
     }
 

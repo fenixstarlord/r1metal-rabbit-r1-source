@@ -7,11 +7,13 @@ use crate::gfx::palette::Roles;
 use crate::openai::fault::Fault;
 use crate::openai::ledger::SummaryKind;
 use alloc::string::String;
+use core::net::SocketAddrV4;
 
 /// The model an entry is with.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Model {
     Writing,
+    Uploading,
     Summing,
 }
 
@@ -44,6 +46,10 @@ pub struct State {
     /// The page colours.
     pub roles: Roles,
     pub report: Report,
+    // The Speakr service's address the settings keep.
+    speakr_address: Option<SocketAddrV4>,
+    // Whether the Speakr tunnel carries a request, as the main loop last told.
+    speakr_carries: bool,
 }
 
 impl Holder for State {
@@ -75,6 +81,31 @@ impl State {
 
     fn entry_with(&self, model: Model) -> Option<Entry> {
         self.backlog.busy().find(|busy| busy.1 == model).map(|busy| busy.0.clone())
+    }
+
+    /// True while an upload waits for the Speakr tunnel.
+    pub fn wants_speakr(&self) -> bool {
+        self.backlog.busy().any(|(_, model)| model == Model::Uploading)
+    }
+
+    /// Takes the Speakr service's address the settings keep.
+    pub fn set_speakr_address(&mut self, address: Option<SocketAddrV4>) {
+        self.speakr_address = address;
+    }
+
+    /// The Speakr service's address the settings keep.
+    pub const fn speakr_address(&self) -> Option<SocketAddrV4> {
+        self.speakr_address
+    }
+
+    /// Takes whether the Speakr tunnel carries a request.
+    pub fn set_speakr_carries(&mut self, carries: bool) {
+        self.speakr_carries = carries;
+    }
+
+    /// Whether the Speakr tunnel carries a request, as the main loop last told.
+    pub const fn does_speakr_carry(&self) -> bool {
+        self.speakr_carries
     }
 
     /// Takes the report, with the entry each model has.
@@ -120,6 +151,24 @@ mod tests {
             (report.names_of(SummaryKind::Note), report.names_of(SummaryKind::Talk)),
             ((None, Some("old")), (Some("old"), None))
         );
+    }
+
+    #[test]
+    fn speakr_tunnel_wish() {
+        let mut state = State::default();
+        assert_eq!(state.speakr_address(), None);
+        state.set_speakr_address(Some("10.3.0.7:8000".parse().unwrap()));
+        assert_eq!(state.speakr_address(), Some("10.3.0.7:8000".parse().unwrap()));
+        assert!(!state.wants_speakr(), "an idle scribe wants no tunnel");
+        state.backlog.set_wanted(true);
+        state.backlog.add_waiting(vec![note("a")]);
+        state.backlog.set_busy(&note("a"), Model::Uploading);
+        assert!(state.wants_speakr(), "an upload waits for the Speakr tunnel");
+        assert!(!state.does_speakr_carry(), "until the main loop tells it carries");
+        state.set_speakr_carries(true);
+        assert!(state.does_speakr_carry());
+        state.backlog.set_busy(&note("a"), Model::Summing);
+        assert!(!state.wants_speakr(), "a summary needs no tunnel");
     }
 
     #[test]
