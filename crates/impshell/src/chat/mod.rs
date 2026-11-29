@@ -3,6 +3,7 @@ mod read;
 mod recollect;
 mod turn;
 
+use crate::hermes::Hermes;
 use crate::openai::Account;
 use crate::storage::Data;
 use crate::voiced::{Part, Shared};
@@ -29,6 +30,7 @@ use std::sync::Arc;
 /// The chat job's worker, with the partition of its files.
 pub struct Robot {
     data: Data,
+    hermes: Hermes,
 }
 
 /// The main loop's handle of the chat job.
@@ -288,9 +290,9 @@ impl Shared<Robot> {
 }
 
 impl Part<Robot> {
-    /// Starts the threads, idle until the screen opens, with files on `data` and the model services through `account`.
-    pub fn start(data: Data, account: Account) -> io::Result<Chat> {
-        let chat = Part::spawn(Robot { data }, true, account)?;
+    /// Starts the threads, idle until the screen opens, with files on `data`, the model services through `account` and the Hermes service through `hermes`.
+    pub fn start(data: Data, account: Account, hermes: Hermes) -> io::Result<Chat> {
+        let chat = Part::spawn(Robot { data, hermes }, true, account)?;
         let shared = Arc::clone(&chat.shared);
         sys::spawn_background("recall", move || recollect::work(&shared))?;
         Ok(chat)
@@ -341,7 +343,8 @@ mod tests {
 
     fn chat() -> (Chat, Radio) {
         let radio = without_networks();
-        (Chat::start(Data::unusable(), Account::new(Data::unusable(), radio.online())).unwrap(), radio)
+        let account = Account::new(Data::unusable(), radio.online());
+        (Chat::start(Data::unusable(), account, Hermes::new(Data::unusable())).unwrap(), radio)
     }
 
     #[test]

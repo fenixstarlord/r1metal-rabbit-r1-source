@@ -60,6 +60,10 @@ impl Wire {
     pub(super) fn is_readable(&self) -> io::Result<bool> {
         sys::poll(&mut [sys::readable(self.tcp.as_raw_fd())], Some(Instant::now())).map(|ready| ready > 0)
     }
+
+    pub(crate) fn set_timeout(&mut self, timeout: Duration) {
+        self.timeout = timeout;
+    }
 }
 
 impl Read for Wire {

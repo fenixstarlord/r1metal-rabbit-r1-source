@@ -1,5 +1,6 @@
 //! What the owner has set.
 
+use super::hermes::Profile;
 use super::news::Edition;
 use super::pokedex::Language;
 use crate::base::lines::{last_value, values};
@@ -52,6 +53,7 @@ const KEY_USB_DRIVE: &str = "usb_drive";
 const KEY_USB_MODEM: &str = "usb_modem";
 const KEY_VPN: &str = "vpn";
 const KEY_HERMES: &str = "hermes";
+const KEY_HERMES_PROFILE: &str = "hermes_profile";
 const NONE: &str = "none";
 const SAID_AS_TEXT: &str = "text";
 const SAID_AS_VOICE: &str = "voice";
@@ -169,6 +171,8 @@ pub struct Settings {
     pub uses_tunnel: bool,
     /// The Hermes service's address, which the device's own tunnel reaches.
     pub hermes_service: Option<SocketAddrV4>,
+    /// The Hermes profile the conversation's turn speaks to.
+    pub hermes_profile: Profile,
 }
 
 impl Default for Settings {
@@ -199,6 +203,7 @@ impl Default for Settings {
             is_modem: false,
             uses_tunnel: false,
             hermes_service: None,
+            hermes_profile: Profile::default(),
         }
     }
 }
@@ -717,6 +722,7 @@ impl Settings {
             is_modem: merge_field(self.is_modem, default.is_modem, stored.is_modem),
             uses_tunnel: merge_field(self.uses_tunnel, default.uses_tunnel, stored.uses_tunnel),
             hermes_service: merge_field(self.hermes_service, default.hermes_service, stored.hermes_service),
+            hermes_profile: merge_field(self.hermes_profile, default.hermes_profile, stored.hermes_profile),
         }
     }
 
@@ -770,6 +776,7 @@ impl Settings {
             is_modem: last_value(text, KEY_USB_MODEM, switch).unwrap_or(default.is_modem),
             uses_tunnel: last_value(text, KEY_VPN, switch).unwrap_or(default.uses_tunnel),
             hermes_service: last_value(text, KEY_HERMES, parse_address).unwrap_or(default.hermes_service),
+            hermes_profile: last_value(text, KEY_HERMES_PROFILE, Profile::parse).unwrap_or(default.hermes_profile),
         }
     }
 
@@ -815,6 +822,7 @@ impl Settings {
         line(KEY_USB_MODEM, &switch_word(self.is_modem));
         line(KEY_VPN, &switch_word(self.uses_tunnel));
         line(KEY_HERMES, &address_word(self.hermes_service));
+        line(KEY_HERMES_PROFILE, &self.hermes_profile.as_str());
         text
     }
 
@@ -831,7 +839,7 @@ pub(crate) mod tests {
     use alloc::vec::Vec;
 
     // The lines of the settings the file of an earlier firmware lacks, as a new device has them.
-    pub(crate) const DEFAULT_TAIL: &str = "colours rail C\nlimit 25\nmodel robot gpt-6.1-terra high\nmodel recollection gpt-6.1-terra high\nmodel notes gpt-6.1-terra high\nmodel news gpt-6.1-terra high\nmodel auto gpt-6.1-terra high\nmodel web gpt-6.1-terra high\nmodel bell gpt-6.1-terra high\nmodel rundowns gpt-6.1-terra high\ntool web on\ntool device on\ntool notes on\ntool news on\ntool camera on\ntool signal off\nnews 8\nsignal_said text\nsignal_text off\npokedex en\ncellular off\nkeep_pin on\nusb_drive off\nusb_modem off\nvpn off\nhermes none\n";
+    pub(crate) const DEFAULT_TAIL: &str = "colours rail C\nlimit 25\nmodel robot gpt-6.1-terra high\nmodel recollection gpt-6.1-terra high\nmodel notes gpt-6.1-terra high\nmodel news gpt-6.1-terra high\nmodel auto gpt-6.1-terra high\nmodel web gpt-6.1-terra high\nmodel bell gpt-6.1-terra high\nmodel rundowns gpt-6.1-terra high\ntool web on\ntool device on\ntool notes on\ntool news on\ntool camera on\ntool signal off\nnews 8\nsignal_said text\nsignal_text off\npokedex en\ncellular off\nkeep_pin on\nusb_drive off\nusb_modem off\nvpn off\nhermes none\nhermes_profile post-assistant\n";
 
     fn nearest_brightness(percent: u32) -> u8 {
         BRIGHTNESS_SCALE.nearest(percent)
@@ -871,6 +879,7 @@ pub(crate) mod tests {
                 is_modem: true,
                 uses_tunnel: true,
                 hermes_service: Some("10.2.0.5:8080".parse().unwrap()),
+                hermes_profile: Profile::parse("laptop").unwrap(),
             },
             Settings {
                 brightness: 100,
@@ -969,6 +978,15 @@ pub(crate) mod tests {
             "the service's address, or none where the line says so or does not read"
         );
         assert_eq!(
+            [
+                Settings::parse("hermes_profile laptop\n").hermes_profile,
+                Settings::parse("hermes_profile post-assistant\nhermes_profile Bad\n").hermes_profile,
+                Settings::parse("hermes_profile\n").hermes_profile,
+            ],
+            [Profile::parse("laptop").unwrap(), Profile::default(), Profile::default()],
+            "the profile's last name that reads, the default where none does"
+        );
+        assert_eq!(
             Settings::parse("alarm 1792222200\ntimer 1792189200\nrundown finance off\n"),
             Settings::default(),
             "the alarm and the timer an earlier firmware kept here are the bell's to read, a rundown's switch the rundowns'"
@@ -1043,6 +1061,7 @@ pub(crate) mod tests {
                 is_modem: true,
                 uses_tunnel: true,
                 hermes_service: Some("10.2.0.5:8080".parse().unwrap()),
+                hermes_profile: Profile::parse("laptop").unwrap(),
             },
         );
         assert_eq!(default.merge_stored(stored), stored);

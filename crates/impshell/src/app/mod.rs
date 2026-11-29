@@ -18,7 +18,7 @@ use crate::display::backlight;
 use crate::display::fb::Framebuffer;
 use crate::display::recorder::Recorder;
 use crate::gallery::Gallery;
-use crate::hermes::Hermes;
+use crate::hermes::Check;
 use crate::input::Inputs;
 use crate::input::tilt::Tilt;
 use crate::magic::Magic;
@@ -143,7 +143,7 @@ struct Parts {
     radio: Radio,
     router: Router,
     tunnel: Tunnel,
-    hermes: Hermes,
+    hermes: Check,
     rundown: Rundown,
     account: Account,
     keys: Keys,

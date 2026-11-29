@@ -13,7 +13,7 @@ use crate::cost::Cost;
 use crate::display::fb::Framebuffer;
 use crate::display::recorder::Recorder;
 use crate::gallery::Gallery;
-use crate::hermes::Hermes;
+use crate::hermes::{Check, Hermes};
 use crate::input::Inputs;
 use crate::magic::Magic;
 use crate::memos::Memos;
@@ -125,8 +125,9 @@ impl App {
         let router = require(&mut epoll, Epoll::add, Source::Router, router, Router::fd);
         let tunnel = Tunnel::start(tunnel::Name::Hermes, storage.within(&[tunnel::DIRECTORY]), online.clone());
         let tunnel = require(&mut epoll, Epoll::add, Source::Tunnel, tunnel, Tunnel::fd);
-        let hermes = Hermes::start(storage.within(&[hermes::DIRECTORY]), online.clone());
-        let hermes = require(&mut epoll, Epoll::add, Source::Hermes, hermes, Hermes::fd);
+        let hermes = Hermes::new(storage.within(&[hermes::DIRECTORY]));
+        let check = Check::start(hermes.clone(), online.clone());
+        let check = require(&mut epoll, Epoll::add, Source::Hermes, check, Check::fd);
         let account = Account::new(storage.within(&[key::DIRECTORY]), online.clone());
         let rundown = require(&mut epoll, Epoll::add, Source::Rundown, Rundown::new(online.clone()), Rundown::fd);
         let keys = require(&mut epoll, Epoll::add, Source::Keys, Keys::start(account.clone()), Keys::fd);
@@ -142,7 +143,7 @@ impl App {
         let editor = require(&mut epoll, Epoll::add, Source::Editor, editor, Editor::fd);
         let reader = require(&mut epoll, Epoll::add, Source::Aloud, Reader::start(account.clone()), Reader::fd);
         let chat_scope = storage.within(&[CHAT, CHAT_PRIVATE, NOTES, TALKS, NEWS, place::DIRECTORY]);
-        let chat = Chat::start(chat_scope, account.clone());
+        let chat = Chat::start(chat_scope, account.clone(), hermes.clone());
         let chat = require(&mut epoll, Epoll::add, Source::Chat, chat, Chat::fd);
         let pokedex = Pokedex::start(account.clone(), online.clone(), format, ui.artwork_side());
         let pokedex = require(&mut epoll, Epoll::add, Source::Pokedex, pokedex, Pokedex::fd);
@@ -204,7 +205,7 @@ impl App {
                 radio,
                 router,
                 tunnel,
-                hermes,
+                hermes: check,
                 rundown,
                 account,
                 keys,

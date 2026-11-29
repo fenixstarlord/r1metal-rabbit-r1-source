@@ -166,7 +166,9 @@ Phase 1 passed its check on 2026-11-28, but for LTE and the IPv6-only APN, which
 **2. Hermes conversation**
 The conversation speaks to Hermes while a Hermes address and key are kept; transcription and the spoken
 reply stay as they are. Upstream's OpenAI turn is not deleted: it is what the conversation uses without
-them, until phase 10. Check:
+them, until phase 10. The R1 speaks to the Hermes profile `post-assistant` (owner, 2026-11-28): one gateway
+serves every profile, each under `/p/PROFILE` with a key of its own, and the R1 makes a session of its own
+there on its first turn and keeps its id. Check:
 `r1 sh chat hello` and a held-button turn both show and speak Hermes's reply.
 
 **3. Sessions**

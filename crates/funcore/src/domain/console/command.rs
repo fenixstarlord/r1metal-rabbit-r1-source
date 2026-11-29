@@ -4,6 +4,7 @@ use crate::base::text::{parse_switch, switch_word};
 use crate::base::time::offset;
 use crate::cell::at;
 use crate::cell::sim::Pin;
+use crate::domain::hermes::Profile;
 use crate::hw::power::Power;
 use crate::input::Event;
 use crate::input::pose::Pose;
@@ -121,6 +122,7 @@ pub enum Hermes {
     Show,
     At(SocketAddrV4),
     Off,
+    Profile(Profile),
     // A key handed over by the console, which the part keeps.
     Key(String),
     ForgetKey,
@@ -376,6 +378,10 @@ impl Command {
                 "check" => Ok(Command::Hermes(Hermes::Check)),
                 "key" => Err(ParseError::MissingArgument),
                 "key forget" => Ok(Command::Hermes(Hermes::ForgetKey)),
+                "profile" => Err(ParseError::MissingArgument),
+                _ if rest.starts_with("profile ") => Profile::parse(&rest["profile ".len()..])
+                    .map(|profile| Command::Hermes(Hermes::Profile(profile)))
+                    .ok_or(ParseError::UnexpectedArgument),
                 _ if rest.starts_with("key ") => crate::domain::hermes::parse_key(&rest["key ".len()..])
                     .map(|key| Command::Hermes(Hermes::Key(key.into())))
                     .ok_or(ParseError::UnexpectedArgument),
@@ -514,7 +520,7 @@ impl Command {
             | Command::Attach(_)
             | Command::At(_)
             | Command::TunnelHermes(TunnelHermes::Show | TunnelHermes::Forget)
-            | Command::Hermes(Hermes::Show | Hermes::At(_) | Hermes::Off) => false,
+            | Command::Hermes(Hermes::Show | Hermes::At(_) | Hermes::Off | Hermes::Profile(_)) => false,
         }
     }
 
@@ -553,6 +559,7 @@ impl Command {
             Command::Hermes(Hermes::Show) => "hermes".into(),
             Command::Hermes(Hermes::At(address)) => format!("hermes {address}"),
             Command::Hermes(Hermes::Off) => "hermes off".into(),
+            Command::Hermes(Hermes::Profile(profile)) => format!("hermes profile {profile}"),
             Command::Hermes(Hermes::Key(key)) => format!("hermes key {key}"),
             Command::Hermes(Hermes::ForgetKey) => "hermes key forget".into(),
             Command::Hermes(Hermes::Check) => "hermes check".into(),
@@ -621,6 +628,7 @@ mod tests {
             Command::Hermes(Hermes::Show),
             Command::Hermes(Hermes::At("10.2.0.5:8642".parse().unwrap())),
             Command::Hermes(Hermes::Off),
+            Command::Hermes(Hermes::Profile(Profile::parse("post-assistant").unwrap())),
             Command::Hermes(Hermes::Key("secret-key".into())),
             Command::Hermes(Hermes::ForgetKey),
             Command::Hermes(Hermes::Check),
@@ -730,7 +738,7 @@ mod tests {
         );
     }
 
-    const EVERY_VERB: [&str; 46] = [
+    const EVERY_VERB: [&str; 47] = [
         "tunnel W0ludGVyZmFjZV0K",
         "tunnel hermes",
         "tunnel hermes forget",
@@ -738,6 +746,7 @@ mod tests {
         "hermes",
         "hermes 10.2.0.5:8642",
         "hermes off",
+        "hermes profile post-assistant",
         "hermes key secret-key",
         "hermes key forget",
         "hermes check",
@@ -890,6 +899,9 @@ mod tests {
         assert_eq!(Command::parse("hermes nowhere"), Err(ParseError::UnexpectedArgument));
         assert_eq!(Command::parse("hermes 10.2.0.5"), Err(ParseError::UnexpectedArgument));
         assert_eq!(Command::parse("hermes 10.2.0.5:8642 now"), Err(ParseError::UnexpectedArgument));
+        assert_eq!(Command::parse("hermes profile"), Err(ParseError::MissingArgument));
+        assert_eq!(Command::parse("hermes profile Bad"), Err(ParseError::UnexpectedArgument));
+        assert_eq!(Command::parse("hermes profile post assistant"), Err(ParseError::UnexpectedArgument));
         assert_eq!(Command::parse("input"), Err(ParseError::MissingArgument));
         assert_eq!(Command::parse("input ptt"), Err(ParseError::MissingArgument));
         assert_eq!(Command::parse("input ptt sideways"), Err(ParseError::UnexpectedArgument));

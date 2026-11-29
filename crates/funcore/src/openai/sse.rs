@@ -14,7 +14,7 @@ fn find_event_end(buffer: &[u8], start: usize) -> Option<(usize, usize)> {
 }
 
 #[derive(Default)]
-pub(super) struct EventStream {
+pub(crate) struct EventStream {
     buffer: Vec<u8>,
     offset: usize,
 }
@@ -22,10 +22,20 @@ pub(super) struct EventStream {
 impl EventStream {
     // Hands on the data of every event `bytes` complete, and returns how many bytes it holds of the one still to end.
     pub(super) fn take(&mut self, bytes: &[u8], mut on_event: impl FnMut(&str)) -> usize {
+        self.take_named(bytes, |_, data| on_event(data))
+    }
+
+    // Hands on the name and data of every event `bytes` complete, and returns how many bytes it holds of the one still to end.
+    pub(crate) fn take_named(&mut self, bytes: &[u8], mut on_event: impl FnMut(&str, &str)) -> usize {
         self.buffer.extend_from_slice(bytes);
         let mut start = 0;
         while let Some((end, gap)) = find_event_end(&self.buffer, self.offset.max(start)) {
             let event = String::from_utf8_lossy(&self.buffer[start..end]);
+            let name = event
+                .lines()
+                .rev()
+                .find_map(|line| line.strip_prefix("event:"))
+                .map_or("", |name| name.strip_prefix(' ').unwrap_or(name));
             let mut data = event
                 .lines()
                 .filter_map(|line| line.strip_prefix("data:"))
@@ -37,7 +47,7 @@ impl EventStream {
                     all.push('\n');
                     all.push_str(line);
                 }
-                on_event(&text);
+                on_event(name, &text);
             }
             start = end + gap;
         }

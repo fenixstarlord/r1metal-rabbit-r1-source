@@ -1,6 +1,7 @@
 //! The device's answers to a ping, a key and a recording.
 
 use crate::base::time::NANOS_PER_MICRO;
+use crate::domain::hermes::Profile;
 use crate::domain::tunnel::{Name, Standing};
 use alloc::format;
 use alloc::string::{String, ToString};
@@ -17,15 +18,15 @@ pub fn key_answer(has_key: Option<bool>) -> &'static str {
     if has_key == Some(true) { KEY_STORED } else { NO_KEY }
 }
 
-/// The answer to `hermes`: the service's address kept, or `none`, and whether a key is kept.
-pub fn to_hermes_answer(address: Option<SocketAddrV4>, has_key: Option<bool>) -> String {
+/// The answer to `hermes`: the profile, the service's address kept or `none`, and whether a key is kept.
+pub fn to_hermes_answer(profile: Profile, address: Option<SocketAddrV4>, has_key: Option<bool>) -> String {
     let address = address.map_or_else(|| NONE.into(), |address| address.to_string());
     let key = match has_key {
         Some(true) => "a key is kept",
         Some(false) => "no key is kept",
         None => "whether a key is kept is not yet told",
     };
-    format!("{address}, {key}")
+    format!("profile {profile}, {address}, {key}")
 }
 
 /// The answer to `tunnel hermes`: how the device's own tunnel stands and whether its config is kept.
@@ -87,16 +88,24 @@ mod tests {
         assert_eq!([key_answer(Some(true)), key_answer(Some(false)), key_answer(None)], [KEY_STORED, NO_KEY, NO_KEY]);
         assert_eq!(
             [
-                to_hermes_answer(Some("10.2.0.5:8642".parse::<SocketAddrV4>().unwrap()), Some(true)),
-                to_hermes_answer(Some("10.2.0.5:8642".parse::<SocketAddrV4>().unwrap()), Some(false)),
-                to_hermes_answer(None, None),
+                to_hermes_answer(
+                    Profile::default(),
+                    Some("10.2.0.5:8642".parse::<SocketAddrV4>().unwrap()),
+                    Some(true)
+                ),
+                to_hermes_answer(
+                    Profile::default(),
+                    Some("10.2.0.5:8642".parse::<SocketAddrV4>().unwrap()),
+                    Some(false)
+                ),
+                to_hermes_answer(Profile::default(), None, None),
             ],
             [
-                "10.2.0.5:8642, a key is kept",
-                "10.2.0.5:8642, no key is kept",
-                "none, whether a key is kept is not yet told",
+                "profile post-assistant, 10.2.0.5:8642, a key is kept",
+                "profile post-assistant, 10.2.0.5:8642, no key is kept",
+                "profile post-assistant, none, whether a key is kept is not yet told",
             ],
-            "the address and whether a key is kept, never the key"
+            "the profile, the address and whether a key is kept, never the key"
         );
         assert_eq!(
             [

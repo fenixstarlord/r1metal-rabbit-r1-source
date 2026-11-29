@@ -324,6 +324,7 @@ fn file_paths_stable() {
         (router::DIRECTORY, wireguard::config::FILE, ".r1metal/router/tunnel"),
         (tunnel::DIRECTORY, tunnel::Name::Hermes.to_file_name(), ".r1metal/tunnel/hermes"),
         (hermes::DIRECTORY, hermes::FILE, ".r1metal/hermes/key"),
+        (hermes::DIRECTORY, hermes::SESSION_FILE, ".r1metal/hermes/session"),
         (CHAT, chat::CORE_FILE, "chat/core.md"),
         (CHAT, chat::KNOWLEDGE_FILE, "chat/knowledge.md"),
         (CHAT_TALK, &transcript::file_name("20261016"), "chat/talk/20261016.md"),

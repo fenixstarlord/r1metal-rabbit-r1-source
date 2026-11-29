@@ -13,7 +13,7 @@ pub(crate) mod money;
 pub(crate) mod output;
 pub mod refusal;
 pub mod request;
-mod sse;
+pub(crate) mod sse;
 pub mod summary;
 pub(crate) mod tokens;
 pub mod transcript;

@@ -1,10 +1,12 @@
 use super::{Robot, files, read};
+use crate::hermes::Connection;
 use crate::openai::chat::Conversation;
 use crate::voiced::{ChoreRunner, ReadyCheck, Shared, Worker};
 use crate::wifi::radio::{Hold, NetworkDown};
 use crate::{clock, log, sys, timekeeper};
 use r1_funcore::base::text::has_words;
 use r1_funcore::base::time::Moment;
+use r1_funcore::codec::http::READ_BYTES;
 use r1_funcore::domain::chat::calls::{self, Step};
 use r1_funcore::domain::chat::instructions::{self, Instructions};
 use r1_funcore::domain::chat::reply::{Reply, Update};
@@ -13,14 +15,18 @@ use r1_funcore::domain::chat::thread::{RobotState, Shown, Thread};
 use r1_funcore::domain::chat::tools::{self, Asked, MemoryCall, UNKNOWN};
 use r1_funcore::domain::chat::transcript::{Entry, EntryKind};
 use r1_funcore::domain::chat::{InputKind, MET_LINE, ONBOARDING_ANSWER, message, recall};
+use r1_funcore::domain::hermes::{self, Profile, Stream, StreamEvent, Turn, TurnResult, TurnStep};
 use r1_funcore::domain::settings::{Settings, Tool};
 use r1_funcore::domain::signal::robot::Reply as Answered;
 use r1_funcore::domain::voice::{Phase, Query};
-use r1_funcore::openai::chat::answer::{Answer, Call};
+use r1_funcore::openai::chat::answer::{Answer, Call, Event};
 use r1_funcore::openai::chat::request::{Location, build_tools, function_output, user_message};
 use r1_funcore::openai::fault::Fault;
+use r1_funcore::openai::models::TIMEOUT;
 use r1_funcore::openai::transcript::Subject;
 use std::ffi::CStr;
+use std::io::Read;
+use std::net::SocketAddrV4;
 
 impl Worker for Robot {
     type State = Turns;
@@ -115,16 +121,27 @@ impl Shared<Robot> {
         inputs: Vec<Input>,
         (conversation, down): (&mut Conversation, &NetworkDown),
     ) {
+        let settings = self.settings();
+        let has_key = self.job.hermes.has_key().unwrap_or_else(|e| {
+            log!("hermes: reading the kept key: {e}");
+            false
+        });
+        let at_hermes = hermes::speaks_hermes(&settings, has_key);
+        log!("chat: the turn goes to {}", if at_hermes { "Hermes" } else { "OpenAI" });
         let place = timekeeper::read_location(&self.job.data);
         let city = place.as_ref().map(|place| place.city.as_str());
         // Each item as the thread keeps it, and one that goes with a photo as the turn's requests send it.
         let mut items = Vec::new();
+        // The messages of a turn that goes to Hermes, in order.
+        let mut messages = Vec::new();
         for input in inputs {
             let (kind, words, cut_reply, photo) = match input {
                 Input::Wake => {
                     self.set_phase(Phase::Waking);
-                    let wake = message::to_wake_message(&message::to_stamp(clock::local(), city, None));
-                    items.push((user_message(&wake, &[]), None));
+                    if !at_hermes {
+                        let wake = message::to_wake_message(&message::to_stamp(clock::local(), city, None));
+                        items.push((user_message(&wake, &[]), None));
+                    }
                     continue;
                 }
                 Input::Message { query, cut_reply, photo } => {
@@ -144,6 +161,13 @@ impl Shared<Robot> {
             let stamp = message::to_stamp(clock::local(), city, Some(kind));
             let part = cut_reply.and_then(|round| self.board.lock().job.take_heard_part(round));
             let message = message::to_message(&stamp, part.as_deref(), &words);
+            if at_hermes {
+                if photo.is_some() {
+                    log!("{}", hermes::to_photo_left_out_line());
+                }
+                messages.push(message);
+                continue;
+            }
             let Some(photo) = photo else {
                 items.push((user_message(&message, &[]), None));
                 continue;
@@ -152,6 +176,18 @@ impl Shared<Robot> {
             let (with_photo, kept) = message::to_shown_messages(&message);
             let sent = user_message(&with_photo, &[photo.jpeg.as_slice()]);
             items.push((user_message(&kept, &[]), Some(sent)));
+        }
+        if at_hermes {
+            if messages.is_empty() {
+                self.set_idle();
+                return;
+            }
+            let Some(address) = settings.hermes_service else {
+                self.set_idle();
+                return;
+            };
+            self.answer_hermes(address, settings.hermes_profile, messages.join("\n\n"), down);
+            return;
         }
         if items.is_empty() {
             self.set_idle();
@@ -167,6 +203,137 @@ impl Shared<Robot> {
             }
         }
         self.answer(instructions, conversation, (place.as_ref(), &shown));
+    }
+
+    fn answer_hermes(&self, address: SocketAddrV4, profile: Profile, message: String, down: &NetworkDown) {
+        let key = match self.job.hermes.key() {
+            Ok(Some(key)) => key,
+            Ok(None) => {
+                self.fail(&Fault::NoKey);
+                return;
+            }
+            Err(e) => {
+                log!("hermes: reading the kept key: {e}");
+                self.fail(&Fault::Temporary(format!("the key: {e}")));
+                return;
+            }
+        };
+        let session = match self.job.hermes.session(profile) {
+            Ok(session) => session,
+            Err(e) => {
+                log!("hermes: reading the kept session: {e}");
+                self.fail(&Fault::Temporary(format!("the kept session: {e}")));
+                return;
+            }
+        };
+        let mut turn = Turn::new(address, profile, key, session, message);
+        self.board.lock().job.begin_answer();
+        let has_voice = self.begin_voice();
+        let mut reply = Reply::new(has_voice);
+        self.set_thinking();
+        reply.begin_round(Moment::from_seconds(clock::local()).to_time_text());
+        let mut connection: Option<Connection> = None;
+        let mut text = String::new();
+        let result = loop {
+            match turn.next_step() {
+                TurnStep::CreateSession(request) => match self.job.hermes.ask(address, &request, down) {
+                    Ok(mut answer) => {
+                        let status = answer.status();
+                        match answer.read_body() {
+                            Ok(body) => turn.take_status(status, &body),
+                            Err(e) => turn.take_error(e.to_string()),
+                        }
+                    }
+                    Err(e) => turn.take_error(e.to_string()),
+                },
+                TurnStep::KeepSession(id) => {
+                    let result = self.job.hermes.keep_session(profile, &id).map_err(|e| e.to_string());
+                    turn.take_kept(result);
+                }
+                TurnStep::SendTurn(request) => match self.job.hermes.ask(address, &request, down) {
+                    Ok(answer) => {
+                        let status = answer.status();
+                        turn.take_status(status, b"");
+                        connection = Some(answer);
+                    }
+                    Err(e) => turn.take_error(e.to_string()),
+                },
+                TurnStep::Listen => match connection.take() {
+                    Some(answer) => text = self.take_hermes_stream(answer, &mut turn, &mut reply),
+                    None => turn.take_error(hermes::NO_ANSWER.to_string()),
+                },
+                TurnStep::Done(result) => break result,
+            }
+        };
+        if has_voice {
+            self.add_passages(reply.take_passages(true));
+            self.board.lock().job.close_voice();
+            self.board.raise();
+        }
+        self.set_current(None);
+        match result {
+            TurnResult::Completed => {
+                if !text.is_empty() {
+                    self.write_entry(EntryKind::Robot, &text);
+                }
+                self.set_phase(Phase::Idle);
+            }
+            result => {
+                log!("{}", result.to_log_line());
+                self.fail(&Fault::Temporary(result.to_log_line()));
+            }
+        }
+    }
+
+    fn take_hermes_stream(&self, mut connection: Connection, turn: &mut Turn, reply: &mut Reply) -> String {
+        connection.set_timeout(TIMEOUT);
+        let mut stream = Stream::default();
+        let mut text = String::new();
+        let mut chunk = [0u8; READ_BYTES];
+        let mut is_ended = false;
+        loop {
+            match connection.read(&mut chunk) {
+                Ok(0) => break,
+                Ok(count) => {
+                    stream.take(&chunk[..count], |event| {
+                        if is_ended {
+                            return;
+                        }
+                        match event {
+                            StreamEvent::Reply(event) => {
+                                if let Event::Text(delta) = &event {
+                                    text.push_str(delta);
+                                }
+                                match reply.take_event(event) {
+                                    Update::Text(entry) => {
+                                        self.set_phase(Phase::Thinking);
+                                        self.set_current(Some(entry));
+                                        self.add_passages(reply.take_passages(false));
+                                    }
+                                    Update::Search => self.set_phase(Phase::Searching),
+                                    Update::Nothing => {}
+                                }
+                            }
+                            StreamEvent::End(ending) => {
+                                turn.take_end(ending);
+                                is_ended = true;
+                            }
+                        }
+                    });
+                    if is_ended {
+                        break;
+                    }
+                }
+                Err(e) => {
+                    turn.take_error(e.to_string());
+                    return text;
+                }
+            }
+        }
+        if !is_ended {
+            turn.take_error(hermes::NO_ANSWER.to_string());
+        }
+        text
     }
 
     fn instructions(&self, instructions: &mut Option<Instructions>, settings: &Settings) -> String {

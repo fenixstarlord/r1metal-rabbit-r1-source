@@ -111,7 +111,7 @@ const SHELL_LAYERS: [&[&str]; 17] = [
     &["cell"],
     &["wifi"],
     &["net"],
-    &["openai", "timekeeper"],
+    &["openai", "timekeeper", "hermes"],
     &["backlog", "voiced"],
     &[
         "about",
@@ -122,7 +122,6 @@ const SHELL_LAYERS: [&[&str]; 17] = [
         "chat",
         "cost",
         "gallery",
-        "hermes",
         "magic",
         "memos",
         "news",

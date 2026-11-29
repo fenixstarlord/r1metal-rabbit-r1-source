@@ -148,25 +148,36 @@ fn execute(
         Command::Key(None) => reply.data(key_answer(ui.is_keyed())),
         Command::Log(logging) => requests.redraw |= ui.set_settings(Settings { logging, ..ui.settings() }),
         Command::Hermes(hermes) => match hermes {
-            Hermes::Show => reply.data(&to_hermes_answer(ui.settings().hermes_service, ui.has_hermes_key())),
+            Hermes::Show => reply.data(&to_hermes_answer(
+                ui.settings().hermes_profile,
+                ui.settings().hermes_service,
+                ui.has_hermes_key(),
+            )),
             Hermes::Off => {
                 requests.redraw |= ui.set_settings(Settings { hermes_service: None, ..ui.settings() });
             }
             Hermes::At(address) => {
                 requests.redraw |= ui.set_settings(Settings { hermes_service: Some(address), ..ui.settings() });
             }
+            Hermes::Profile(profile) => {
+                requests.redraw |= ui.set_settings(Settings { hermes_profile: profile, ..ui.settings() });
+            }
             Hermes::Key(key) => requests.hermes = Some(HermesOrder::Keep(key)),
             Hermes::ForgetKey => requests.hermes = Some(HermesOrder::Forget),
-            Hermes::Check => match ui.settings().hermes_service {
-                None => {
-                    reply.err(hermes_service::NO_ADDRESS);
-                    return;
+            Hermes::Check => {
+                let settings = ui.settings();
+                match settings.hermes_service {
+                    None => {
+                        reply.err(hermes_service::NO_ADDRESS);
+                        return;
+                    }
+                    Some(address) => {
+                        let carries = ui.tunnel_standing().is_some_and(TunnelStanding::carries);
+                        let profile = settings.hermes_profile;
+                        requests.hermes = Some(HermesOrder::Check { address, profile, carries });
+                    }
                 }
-                Some(address) => {
-                    let carries = ui.tunnel_standing().is_some_and(TunnelStanding::carries);
-                    requests.hermes = Some(HermesOrder::Check { address, carries });
-                }
-            },
+            }
         },
         #[cfg(feature = "debug-shell")]
         Command::TunnelHermes(TunnelHermes::Show) => {
