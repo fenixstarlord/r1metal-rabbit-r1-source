@@ -195,6 +195,10 @@ impl Ui {
     }
 
     fn draw_bar(&self, pen: &mut Pen<'_, '_>, name: &str, words: &BarWords<'_>) {
+        self.draw_bar_with_camera(pen, name, words, None);
+    }
+
+    fn draw_bar_with_camera(&self, pen: &mut Pen<'_, '_>, name: &str, words: &BarWords<'_>, camera: Option<&str>) {
         let style = self.look().bar;
         let mut text = self.bar_text.borrow_mut();
         text.clear();
@@ -207,8 +211,8 @@ impl Ui {
             }
             _ => None,
         };
-        let bar = Bar { name, text: &text, typing, room: self.beside_robot_width() };
-        bar.draw(pen, &self.kit(), style.text, &self.bar_word, self.word_place());
+        let bar = Bar { name, text: &text, typing, room: self.beside_robot_width(), camera };
+        bar.draw(pen, &self.kit(), style, &self.bar_word, self.word_place());
         drop(text);
         if style.text == BarText::Trail && self.does_status_show() {
             self.draw_status(pen, words);
@@ -384,6 +388,7 @@ impl Ui {
                 self.draw_meter(pen);
             }
             View::Chat { name, words, caption, hint } => self.draw_chat(pen, (name, &words), (caption, hint)),
+            View::Photo { word, has_note } => self.draw_photo(pen, word, has_note),
             View::Password { name, words, keys, is_shown } => self.draw_password(pen, (name, &words), keys, is_shown),
             View::Window { words, content } => {
                 self.draw_window(pen, &words, |ui, pen| ui.draw_window_content(pen, content));

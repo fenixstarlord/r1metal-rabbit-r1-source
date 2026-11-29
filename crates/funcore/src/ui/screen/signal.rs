@@ -773,13 +773,23 @@ impl Ui {
             }
             return;
         }
+        if !self.signal.voice.is_talking {
+            return;
+        }
+        if hold_ns.is_some_and(|hold_ns| hold_ns < HOLD_TO_TALK_NS) {
+            self.defer_click(Screen::Conversation, now_ns);
+            return;
+        }
+        let _ = self.signal.hushed.take();
+        self.signal.voice.is_talking = false;
+        self.signal.bids.push(Bid::Send);
+    }
+
+    pub(super) fn click_conversation_after_wait(&mut self) {
         if !core::mem::take(&mut self.signal.voice.is_talking) {
             return;
         }
         let hushed = self.signal.hushed.take();
-        if !hold_ns.is_some_and(|hold_ns| hold_ns < HOLD_TO_TALK_NS) {
-            return self.signal.bids.push(Bid::Send);
-        }
         self.signal.bids.push(Bid::Drop);
         if self.signal.draft.is_some() || self.signal.carried.is_some() {
             let draft = self.signal.draft.take().unwrap_or_default();
@@ -792,6 +802,13 @@ impl Ui {
             }
         } else {
             self.signal.room.scroll.speed -= SCROLLING.launch_speed(self.ruler.gap as f32);
+        }
+    }
+
+    pub(super) fn drop_conversation_recording(&mut self) {
+        if core::mem::take(&mut self.signal.voice.is_talking) {
+            self.signal.hushed.take();
+            self.signal.bids.push(Bid::Drop);
         }
     }
 
@@ -1074,5 +1091,69 @@ impl Ui {
             keys,
             is_lit: has_disc.then_some(self.signal.voice.is_talking),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::base::pixel::PixelFormat;
+    use crate::input::Event;
+    use crate::ui::screen::input::DOUBLE_CLICK_NS;
+    use alloc::vec::Vec;
+
+    const MS: u64 = 1_000_000;
+
+    fn fresh_ui() -> Ui {
+        let mut ui = Ui::new(480, 640, PixelFormat::XRGB8888, Vec::new());
+        ui.screen = Some(Screen::Conversation);
+        ui.signal.peer = Some(Peer::Group([1; 32]));
+        let _ = ui.take_signal_bids();
+        let _ = ui.take_signal_commands();
+        ui
+    }
+
+    fn press(ui: &mut Ui, at: u64) {
+        ui.handle(Event::PttDown, at);
+        let _ = ui.take_signal_bids();
+    }
+
+    #[test]
+    fn short_press_waits_before_sending_the_draft() {
+        let mut ui = fresh_ui();
+        ui.signal.draft = Some(String::from("hi"));
+        press(&mut ui, 0);
+        ui.handle(Event::PttUp, 10 * MS);
+        assert!(ui.take_signal_bids().is_empty(), "the short recording waits");
+        assert!(ui.take_signal_commands().is_empty(), "the draft waits too");
+        assert!(ui.tick(10 * MS + DOUBLE_CLICK_NS).is_none());
+        assert!(matches!(ui.take_signal_bids().as_slice(), [Bid::Drop]), "the recording is dropped");
+        assert!(
+            ui.take_signal_commands().iter().any(|command| matches!(command, Command::Send(out) if out.body == "hi")),
+            "the draft goes once the wait is over"
+        );
+    }
+
+    #[test]
+    fn double_click_drops_both_and_sends_nothing() {
+        let mut ui = fresh_ui();
+        ui.signal.draft = Some(String::from("hi"));
+        press(&mut ui, 0);
+        ui.handle(Event::PttUp, 10 * MS);
+        ui.handle(Event::PttDown, 100 * MS);
+        ui.handle(Event::PttUp, 120 * MS);
+        assert!(ui.is_dark(), "a double click darkens a Signal conversation");
+        assert!(matches!(ui.take_signal_bids().as_slice(), [Bid::Drop]), "both short recordings are dropped");
+        assert!(ui.take_signal_commands().is_empty(), "the draft is not sent");
+        assert!(ui.tick(10 * MS + DOUBLE_CLICK_NS).is_none());
+        assert!(ui.take_signal_bids().is_empty(), "nothing is sent after the wait");
+    }
+
+    #[test]
+    fn hold_sends_at_once() {
+        let mut ui = fresh_ui();
+        press(&mut ui, 0);
+        ui.handle(Event::PttUp, HOLD_TO_TALK_NS);
+        assert!(matches!(ui.take_signal_bids().as_slice(), [Bid::Send]), "a hold sends at once");
     }
 }

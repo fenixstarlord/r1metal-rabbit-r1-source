@@ -37,7 +37,13 @@ impl Layout for CompanionLayout {
                 forms: Forms { figure: Form::Columns, action: ROW, entry: Form::EntryMarked, plain: ROW },
                 ..STAGE.list
             },
-            bar: BarStyle { text: BarText::Speech, has_figure: false, has_selection: false, has_pager: false },
+            bar: BarStyle {
+                text: BarText::Speech,
+                has_figure: false,
+                has_selection: false,
+                has_pager: false,
+                has_camera: true,
+            },
             room: RoomStyle { talk: TalkStyle::Sides, has_head: true, ..STAGE.room },
             motion: Motion::Typed,
             home: HomeStyle {

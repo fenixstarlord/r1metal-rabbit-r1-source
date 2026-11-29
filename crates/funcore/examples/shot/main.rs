@@ -10,7 +10,7 @@ use r1_funcore::cell::modem::Status as ModemStatus;
 use r1_funcore::domain::bell::Bell;
 use r1_funcore::domain::bell::state::Report as BellReport;
 use r1_funcore::domain::calls::{Ending, Member, Phase as CallPhase, View as CallView};
-use r1_funcore::domain::camera::{Development, Outcome, Review, Viewfinder};
+use r1_funcore::domain::camera::{Development, Outcome, Review, Shot, Viewfinder};
 use r1_funcore::domain::cause::Cause;
 use r1_funcore::domain::chat::InputKind;
 use r1_funcore::domain::chat::state::Report as ChatReport;
@@ -194,7 +194,7 @@ const CAMERA_FAILED: &str = "call video camera failed";
 // A call's ending and a note show for a second: what is rendered of them stands half of that.
 const ENDING_FRAMES: u64 = NANOS_PER_SECOND / 2 / FRAME_NS;
 
-const SCREENS: [(&str, &[Step]); 101] = [
+const SCREENS: [(&str, &[Step]); 102] = [
     ("home", &[]),
     ("home alarm", &[]),
     ("home alarm offline", &[]),
@@ -217,6 +217,7 @@ const SCREENS: [(&str, &[Step]); 101] = [
     ("themes", &[Open("SETTINGS"), Open("THEMES")]),
     ("colors", &[Open("SETTINGS"), Open("COLORS")]),
     ("chat", &[Open("CHAT")]),
+    ("chat photos", &[Open("CHAT")]),
     ("chat listening", &[Open("CHAT")]),
     ("pokedex listening", &[Open("POKEDEX")]),
     ("pokedex page listening", &[Open("POKEDEX")]),
@@ -1062,8 +1063,10 @@ fn full_ui(theme: Theme) -> Ui {
     ui.take_router_report(&router, 0);
     ui.set_tally(TALLY);
     ui.set_chat_identity(false, Some("Pixel"));
-    let entries: Vec<Entry> =
-        CHAT.iter().map(|(kind, text)| Entry { kind: *kind, time: "14:02".into(), text: (*text).into() }).collect();
+    let entries: Vec<Entry> = CHAT
+        .iter()
+        .map(|(kind, text)| Entry { kind: *kind, time: "14:02".into(), text: (*text).into(), photo: None })
+        .collect();
     ui.set_chat_day(NEWS_DAY, entries);
     ui
 }
@@ -1381,6 +1384,22 @@ fn themes(folder: &str) {
             // A click raises the keys a request is typed on.
             if name == "web page keys" {
                 click(&mut ui, now);
+                settle(&mut ui, &mut now);
+            }
+            if name == "chat photos" {
+                let mut entries: Vec<Entry> = CHAT
+                    .iter()
+                    .map(|(kind, text)| Entry { kind: *kind, time: "14:02".into(), text: (*text).into(), photo: None })
+                    .collect();
+                let photo = Entry {
+                    kind: EntryKind::Shown,
+                    time: "14:02".into(),
+                    text: String::new(),
+                    photo: Some("chat/photos/20261016/140200.jpg".into()),
+                };
+                entries.insert(1, photo);
+                ui.set_chat_day(NEWS_DAY, entries);
+                ui.attach_chat_photo(Shot { jpeg: vec![0; 16] });
                 settle(&mut ui, &mut now);
             }
             if name.ends_with(LISTENING) || name == TRANSLATOR {

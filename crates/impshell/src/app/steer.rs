@@ -257,6 +257,10 @@ impl App {
         let is_picture_wanted = self.parts.calls.wants_picture();
         self.parts.camera.iter().for_each(|camera| camera.want_call_pictures(is_picture_wanted));
         self.parts.gallery.iter().for_each(|gallery| gallery.want(request, self.ui.pixel_changes()));
+        if let Some(photo) = self.is_photo_shown.change(self.ui.is_photo_shown()) {
+            let photo = photo.then(|| self.ui.take_photo_request()).flatten();
+            self.parts.gallery.iter().for_each(|gallery| gallery.show_photo(photo.clone()));
+        }
         self.parts.gallery.iter().for_each(|gallery| gallery.set_home(home, day));
         self.parts.magic.want(self.ui.are_photos_wanted());
     }

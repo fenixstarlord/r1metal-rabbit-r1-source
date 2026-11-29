@@ -64,7 +64,7 @@ impl Reply {
                 self.round_text.push_str(&delta);
                 self.text.push_str(&delta);
                 let text = strip_citations(&self.round_text);
-                Update::Text(Entry { kind: EntryKind::Robot, time: self.time.clone(), text })
+                Update::Text(Entry { kind: EntryKind::Robot, time: self.time.clone(), text, photo: None })
             }
             Event::Searching => Update::Search,
             _ => Update::Nothing,
@@ -134,7 +134,7 @@ mod tests {
     fn rounds_and_passages() {
         let mut reply = Reply::new(true);
         reply.begin_round("12:00".into());
-        let entry = |text: &str| Entry { kind: EntryKind::Robot, time: "12:00".into(), text: text.into() };
+        let entry = |text: &str| Entry { kind: EntryKind::Robot, time: "12:00".into(), text: text.into(), photo: None };
         assert_eq!(reply.take_event(Event::Text("Ja. ".into())), Update::Text(entry("Ja. ")));
         assert_eq!(reply.take_event(Event::Text("Gut".into())), Update::Text(entry("Ja. Gut")));
         assert_eq!(reply.take_event(Event::Searching), Update::Search);

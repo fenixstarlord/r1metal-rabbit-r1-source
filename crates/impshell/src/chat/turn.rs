@@ -7,6 +7,7 @@ use crate::{clock, log, sys, timekeeper};
 use r1_funcore::base::text::has_words;
 use r1_funcore::base::time::Moment;
 use r1_funcore::codec::http::READ_BYTES;
+use r1_funcore::domain::camera::Shot;
 use r1_funcore::domain::chat::calls::{self, Step};
 use r1_funcore::domain::chat::instructions::{self, Instructions};
 use r1_funcore::domain::chat::reply::{Reply, Update};
@@ -67,9 +68,18 @@ impl Shared<Robot> {
 
     fn write_entry(&self, kind: EntryKind, text: &str) {
         let now = Moment::from_seconds(clock::local());
-        let entry = Entry::new(kind, &now, text);
+        self.write_at(&now, &Entry::new(kind, &now, text));
+    }
+
+    fn write_shown(&self, photo: &Shot) {
+        let now = Moment::from_seconds(clock::local());
+        let kept = files::keep_photo(&self.job.data, &now, &photo.jpeg);
+        self.write_at(&now, &Entry::shown(&now, kept));
+    }
+
+    fn write_at(&self, now: &Moment, entry: &Entry) {
         let robot = self.read_store(|store| store.memory.robot_name().map(String::from));
-        match files::write_entry(&self.job.data, &now, &entry, robot.as_deref()) {
+        match files::write_entry(&self.job.data, now, entry, robot.as_deref()) {
             Ok(day) => {
                 let entries = files::entries(&self.job.data, &day);
                 self.show_day(day, entries);
@@ -105,6 +115,7 @@ impl Shared<Robot> {
                 kind: EntryKind::User(InputKind::Voice),
                 time: time.clone(),
                 text: words.clone(),
+                photo: None,
             }));
         };
         let subject = (Subject::Conversation, prompt.as_str());
@@ -165,7 +176,7 @@ impl Shared<Robot> {
             if at_hermes {
                 let photo = match photo {
                     Some(photo) => {
-                        self.write_entry(EntryKind::Shown, "");
+                        self.write_shown(&photo);
                         Some(photo.jpeg)
                     }
                     None => None,
@@ -177,7 +188,7 @@ impl Shared<Robot> {
                 items.push((user_message(&message, &[]), None));
                 continue;
             };
-            self.write_entry(EntryKind::Shown, "");
+            self.write_shown(&photo);
             let (with_photo, kept) = message::to_shown_messages(&message);
             let sent = user_message(&with_photo, &[photo.jpeg.as_slice()]);
             items.push((user_message(&kept, &[]), Some(sent)));

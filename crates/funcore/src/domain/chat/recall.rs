@@ -176,7 +176,7 @@ mod tests {
     use alloc::vec;
 
     fn entry(kind: EntryKind, text: &str) -> Entry {
-        Entry { kind, time: "14:02".into(), text: text.into() }
+        Entry { kind, time: "14:02".into(), text: text.into(), photo: None }
     }
 
     fn memory() -> Memory {

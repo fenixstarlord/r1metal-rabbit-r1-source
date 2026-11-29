@@ -153,6 +153,7 @@ const SESSIONS: Node =
     Node { presence: Presence::Hermes, ..screen(scene::SESSIONS, icon!("history"), Destination::Sessions) };
 const SIGNAL: Node = screen(scene::SIGNAL, SIGNAL_ICON, Destination::Signal);
 const CALLS: Node = Node { presence: Presence::Linked, ..screen(scene::CALLS, CALL_ICON, Destination::Calls) };
+pub(in crate::ui) const CAMERA_ICON: &str = icon!("photo_camera");
 const PHOTO: Node = screen(scene::PHOTO, icon!("camera"), Destination::PhotoCamera);
 const VIDEO: Node = screen(scene::VIDEO, icon!("videocam"), Destination::VideoCamera);
 const PICTURES: Node = screen(scene::PICTURES, icon!("image"), Destination::Pictures);
@@ -271,7 +272,7 @@ const SETTINGS: [Node; 15] = [
     Node { presence: Presence::Unlocked, ..screen(scene::DEBUG, icon!("bug_report"), Destination::Debug) },
     Node { presence: Presence::Never, ..leaf(scene::ROBOT, DRAWING, Use::Robot) },
 ];
-const CAMERA: Node = menu(Menu::Camera, icon!("photo_camera"), &[PHOTO, VIDEO, PICTURES, VIDEOS]);
+const CAMERA: Node = menu(Menu::Camera, CAMERA_ICON, &[PHOTO, VIDEO, PICTURES, VIDEOS]);
 const MIC: [Node; 2] = [AUDIO_NOTE, TRANSLATOR];
 
 pub(in crate::ui) const TREE: [Node; 11] = [
@@ -799,8 +800,13 @@ impl Ui {
         if self.screen == Some(Screen::Call) {
             return self.leave_call();
         }
+        self.leave_shown();
         self.let_go_staged();
-        if self.return_from_contacts() || self.return_from_chat(now_ns) || self.rail_back(now_ns) {
+        if self.return_from_finder()
+            || self.return_from_contacts()
+            || self.return_from_chat(now_ns)
+            || self.rail_back(now_ns)
+        {
             return;
         }
         self.rolls.stamps.armed = None;

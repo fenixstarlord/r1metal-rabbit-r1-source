@@ -42,7 +42,13 @@ impl Layout for TerminalLayout {
                 },
                 ..STAGE.list
             },
-            bar: BarStyle { text: BarText::Trail, has_figure: false, has_selection: false, has_pager: true },
+            bar: BarStyle {
+                text: BarText::Trail,
+                has_figure: false,
+                has_selection: false,
+                has_pager: true,
+                has_camera: true,
+            },
             is_one_size: true,
             has_status: true,
             room: RoomStyle { talk: TalkStyle::Named, is_at_foot: true, ..STAGE.room },

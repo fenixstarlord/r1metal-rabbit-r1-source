@@ -106,7 +106,7 @@ impl Ui {
 
     /// True while the robot stands at home, out of the bar, on a lit screen.
     pub fn tilts(&self) -> bool {
-        self.does_robot_live() && self.is_at_home() && self.has_home_seat() && !self.is_dark
+        self.does_robot_live() && self.is_at_home() && self.has_home_seat() && !self.is_dark()
     }
 
     /// Takes the device's tilt; true if the robot at home turns for it.

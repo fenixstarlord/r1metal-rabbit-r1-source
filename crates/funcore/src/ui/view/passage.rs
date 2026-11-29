@@ -88,7 +88,7 @@ impl Ui {
     }
 
     pub(in crate::ui) fn depart(&mut self, way: f32) {
-        if self.is_dark || self.passage.is_some_and(|passage| passage.frame == self.frame) {
+        if self.is_dark() || self.passage.is_some_and(|passage| passage.frame == self.frame) {
             return;
         }
         let motion = self.look().motion;

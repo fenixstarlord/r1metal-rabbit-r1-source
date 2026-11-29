@@ -26,7 +26,13 @@ impl Layout for DialLayout {
             room: RoomStyle { talk: TalkStyle::Sides, has_disc: true, ..STAGE.room },
             roll: RollStyle { form: RollForm::Drum, ..STAGE.roll },
             motion: Motion::Roll,
-            bar: BarStyle { text: BarText::Plain, has_figure: false, has_selection: false, has_pager: false },
+            bar: BarStyle {
+                text: BarText::Plain,
+                has_figure: false,
+                has_selection: false,
+                has_pager: false,
+                has_camera: true,
+            },
             home: HomeStyle { has_stages: false, seat: HomeSeat::Square, ..STAGE.home },
             ..STAGE
         }

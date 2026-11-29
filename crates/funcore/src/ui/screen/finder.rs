@@ -1,4 +1,4 @@
-use super::Screen;
+use super::{BACKWARD, Screen};
 use crate::domain::camera::{self, Development, Outcome, Sight, Viewfinder};
 use crate::domain::cause::Cause;
 use crate::domain::gallery::Kind;
@@ -83,6 +83,8 @@ pub(crate) struct Finder {
     pub(crate) recording: Option<u64>,
     // A photo for the robot is on its way, which opens the conversation as it comes.
     pub(super) is_looking: bool,
+    // The conversation opened it, which it returns to and which a photo for the robot opens again.
+    pub(super) is_opened_from_chat: bool,
     pub(crate) review: Option<Review>,
 }
 
@@ -96,6 +98,7 @@ impl Finder {
             shutter,
             recording: None,
             is_looking: false,
+            is_opened_from_chat: false,
             review: None,
         }
     }
@@ -105,8 +108,20 @@ impl Ui {
     pub(super) fn open_finder(&mut self, kind: Kind) {
         self.finder.picture.clear();
         (self.note, self.finder.shutter, self.finder.is_looking) = (None, Edge::still(0.0), false);
+        self.finder.is_opened_from_chat = false;
         self.finder.review = None;
         self.screen = Some(Screen::Finder(kind));
+    }
+
+    // Goes back from a photo viewfinder the conversation opened to the conversation, which keeps where it went back to before.
+    pub(super) fn return_from_finder(&mut self) -> bool {
+        if self.screen != Some(Screen::Finder(Kind::Photo)) || !self.finder.is_opened_from_chat {
+            return false;
+        }
+        self.finder.is_opened_from_chat = false;
+        self.depart(BACKWARD);
+        self.screen = Some(Screen::Chat);
+        true
     }
 
     // The photo viewfinder's frame at the click stays as the review of the photo it took.

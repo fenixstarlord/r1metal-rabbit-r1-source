@@ -54,7 +54,7 @@ use r1_funcore::hw::power::alarm::Reason;
 use r1_funcore::hw::power::battery;
 use r1_funcore::hw::slots::Marking;
 use r1_funcore::openai::key;
-use r1_funcore::storage::{CHAT, CHAT_PRIVATE, INTERFACE, NEWS, NOTES, PICTURES, TALKS, VIDEOS};
+use r1_funcore::storage::{CHAT, CHAT_PHOTOS, CHAT_PRIVATE, INTERFACE, NEWS, NOTES, PICTURES, TALKS, VIDEOS};
 use r1_funcore::ui::Ui;
 use r1_funcore::{cell, logs, signal, wifi};
 
@@ -170,7 +170,7 @@ impl App {
             watch(&mut epoll, Source::Camera, "camera", Camera::start(format, REFRESH_NS, files), Camera::fd)
         });
         let gallery = fb.as_ref().and_then(|_| {
-            let files = storage.within(&[PICTURES, VIDEOS, magic::DIRECTORY]);
+            let files = storage.within(&[PICTURES, VIDEOS, magic::DIRECTORY, CHAT_PHOTOS]);
             let result = Gallery::start(format, REFRESH_NS, files);
             watch(&mut epoll, Source::Gallery, "gallery", result, Gallery::fd)
         });
@@ -255,6 +255,7 @@ impl App {
             settings: Latch::default(),
             scene_words: Latch::with(("", "")),
             is_pacing: Latch::with(false),
+            is_photo_shown: Latch::with(false),
         }
     }
 }

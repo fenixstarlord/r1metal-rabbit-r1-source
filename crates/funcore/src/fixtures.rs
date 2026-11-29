@@ -285,7 +285,7 @@ fn file_paths_stable() {
     use crate::domain::{chat, flash, hermes, magic, news, router, settings, tunnel};
     use crate::hw::power::usage;
     use crate::net::wireguard;
-    use crate::storage::{CHAT, CHAT_DAYS, CHAT_PRIVATE, CHAT_TALK, INTERFACE};
+    use crate::storage::{CHAT, CHAT_DAYS, CHAT_PHOTOS, CHAT_PRIVATE, CHAT_TALK, INTERFACE};
     use crate::wifi::{self, known, places, station};
     let files = [
         (cell::DIRECTORY, cell::sim::FILE, ".r1metal/cell/sim"),
@@ -329,6 +329,7 @@ fn file_paths_stable() {
         (CHAT, chat::KNOWLEDGE_FILE, "chat/knowledge.md"),
         (CHAT_TALK, &transcript::file_name("20261016"), "chat/talk/20261016.md"),
         (CHAT_DAYS, &transcript::file_name("20261016"), "chat/days/20261016.md"),
+        (CHAT_PHOTOS, &transcript::photo_file(&Moment::from_seconds(NOW), 0), "chat/photos/20261016/140200.jpg"),
     ];
     for (directory, file, path) in files {
         assert_eq!(std::format!("{directory}/{file}"), path, "as docs/firmware/storage.md lists it");

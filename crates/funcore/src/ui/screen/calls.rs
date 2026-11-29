@@ -286,7 +286,7 @@ impl Ui {
         let (was_ringing, is_ringing) = (before == Some(Phase::Incoming), after == Some(Phase::Incoming));
         let is_rung = is_ringing && !was_ringing && self.does_call_ring();
         if is_rung {
-            self.is_dark = false;
+            (self.is_dark_under_task, self.is_dark_by_click) = (false, false);
             self.show_incoming(now_ns);
         }
         if was_ringing && !is_ringing && self.screen == Some(Screen::Incoming) {

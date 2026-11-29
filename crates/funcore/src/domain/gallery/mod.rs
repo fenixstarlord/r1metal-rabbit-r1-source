@@ -20,6 +20,7 @@ use crate::signal::attachment::{self, Enclosure};
 use crate::storage::{PICTURES, VIDEOS};
 use alloc::format;
 use alloc::string::String;
+use alloc::vec::Vec;
 use items::Item;
 
 /// The refusal of a redraw of an item that is no photo of the pixel cam's.
@@ -44,6 +45,24 @@ pub fn to_deleted_line(name: &str) -> String {
 pub enum Kind {
     Photo,
     Video,
+}
+
+/// Where the photo shown large comes from: the one waiting for the next message, or a kept file.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub enum PhotoSource {
+    Waiting(Vec<u8>),
+    Kept { directory: String, name: String },
+}
+
+/// A photo to show large outside the rolls, at the room it stands in.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct PhotoRequest {
+    /// A new value for each opening, so a picture decoded for an older one is dropped.
+    pub key: u64,
+    /// The photo's bytes that wait, or the kept file.
+    pub source: PhotoSource,
+    /// The room the photo stands in.
+    pub room: Room,
 }
 
 pub(crate) fn quarters(kind: Kind, pose: Pose) -> u8 {

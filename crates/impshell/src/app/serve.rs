@@ -364,6 +364,10 @@ impl App {
                 self.ui.take_roll_picture(shown, &mut picture);
                 self.cycle.note_change(true);
             }
+            if self.ui.is_photo_shown() && gallery.latest_photo(&mut picture) {
+                self.ui.take_shown_picture(&mut picture);
+                self.cycle.note_change(true);
+            }
             self.ui.set_playing(report.is_playing);
             if let Some((kind, count)) = report.item_count {
                 self.cycle.note_change(self.ui.set_items(kind, count));

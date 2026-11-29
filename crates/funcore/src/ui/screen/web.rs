@@ -85,14 +85,27 @@ impl Ui {
             }
             return;
         }
-        if !core::mem::take(&mut self.web.voice.is_talking) {
+        if !self.web.voice.is_talking {
             return;
         }
         if hold_ns.is_some_and(|hold_ns| hold_ns < HOLD_TO_TALK_NS) {
+            self.defer_click(Screen::Web, now_ns);
+            return;
+        }
+        self.web.voice.is_talking = false;
+        self.web.bids.push(Bid::Send);
+    }
+
+    pub(super) fn click_web_after_wait(&mut self, now_ns: u64) {
+        if core::mem::take(&mut self.web.voice.is_talking) {
             self.web.bids.push(Bid::Drop);
             self.toggle_paged_keys(PageId::Web, now_ns);
-        } else {
-            self.web.bids.push(Bid::Send);
+        }
+    }
+
+    pub(super) fn drop_web_recording(&mut self) {
+        if core::mem::take(&mut self.web.voice.is_talking) {
+            self.web.bids.push(Bid::Drop);
         }
     }
 
@@ -136,5 +149,63 @@ impl Ui {
         };
         let keys = Some((KeyboardId::Web, self.web.band.at));
         View::Text { name: WEB, words, room: self.web.room.plate.as_room(), keys }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::base::pixel::PixelFormat;
+    use crate::input::Event;
+    use crate::ui::HOLD_TO_TALK_NS;
+    use crate::ui::screen::input::DOUBLE_CLICK_NS;
+    use alloc::vec::Vec;
+
+    const MS: u64 = 1_000_000;
+
+    fn fresh_ui() -> Ui {
+        let mut ui = Ui::new(480, 640, PixelFormat::XRGB8888, Vec::new());
+        ui.open_web();
+        let _ = ui.take_web_bids();
+        ui
+    }
+
+    fn press(ui: &mut Ui, at: u64) {
+        ui.handle(Event::PttDown, at);
+        let _ = ui.take_web_bids();
+    }
+
+    #[test]
+    fn short_press_waits_before_raising_the_keys() {
+        let mut ui = fresh_ui();
+        press(&mut ui, 0);
+        ui.handle(Event::PttUp, 10 * MS);
+        assert!(ui.take_web_bids().is_empty(), "the short recording waits");
+        assert!(!ui.web.is_typing, "the keys stay down during the wait");
+        assert!(ui.tick(10 * MS + DOUBLE_CLICK_NS).is_none());
+        assert!(matches!(ui.take_web_bids().as_slice(), [Bid::Drop]), "it drops once the wait is over");
+        assert!(ui.web.is_typing, "the click then raises the keys as before");
+    }
+
+    #[test]
+    fn double_click_drops_both_and_sends_nothing() {
+        let mut ui = fresh_ui();
+        press(&mut ui, 0);
+        ui.handle(Event::PttUp, 10 * MS);
+        ui.handle(Event::PttDown, 100 * MS);
+        ui.handle(Event::PttUp, 120 * MS);
+        assert!(ui.is_dark(), "a double click darkens the browser");
+        assert!(matches!(ui.take_web_bids().as_slice(), [Bid::Drop]), "both short recordings are dropped");
+        assert!(!ui.web.is_typing, "the click raises no keys");
+        assert!(ui.tick(10 * MS + DOUBLE_CLICK_NS).is_none());
+        assert!(ui.take_web_bids().is_empty(), "nothing is sent after the wait");
+    }
+
+    #[test]
+    fn hold_sends_at_once() {
+        let mut ui = fresh_ui();
+        press(&mut ui, 0);
+        ui.handle(Event::PttUp, HOLD_TO_TALK_NS);
+        assert!(matches!(ui.take_web_bids().as_slice(), [Bid::Send]), "a hold sends at once");
     }
 }

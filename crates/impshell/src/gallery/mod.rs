@@ -16,7 +16,7 @@ use r1_funcore::domain::gallery::roll::{Batch, Grid, Roll, RollStep, RoundThumbn
 use r1_funcore::domain::gallery::show::ClockReport;
 use r1_funcore::domain::gallery::state::{Job, Report, State};
 use r1_funcore::domain::gallery::{
-    self, Errand, Kind, NO_PIXEL_PHOTO, Note, RollRequest, Sending, Stamp, Thumbnail, count_rolls,
+    self, Errand, Kind, NO_PIXEL_PHOTO, Note, PhotoRequest, RollRequest, Sending, Stamp, Thumbnail, count_rolls,
 };
 use r1_funcore::domain::magic::Order;
 use r1_funcore::gfx::Picture;
@@ -166,6 +166,15 @@ impl Shared {
         self.board.lock().rest();
         self.board.raise();
     }
+
+    fn show_photo(&self, picture: &mut Picture) {
+        self.board.lock().put_photo(picture);
+        self.board.raise();
+    }
+
+    fn take_photo(&self) -> Option<PhotoRequest> {
+        self.board.lock().take_photo_job()
+    }
 }
 
 // The small picture `read` makes of the file `name`, which shows for the item whose file as taken is `file`.
@@ -304,6 +313,26 @@ fn run_roll(shared: &Shared, kind: Kind, format: PixelFormat, decoders: &Decoder
     }
 }
 
+fn run_photo(shared: &Shared, format: PixelFormat, decoders: &Decoders) {
+    let Some(request) = shared.take_photo() else {
+        return;
+    };
+    let context = Context { data: &shared.data, format, refresh_ns: shared.refresh_ns, decoders };
+    let screen = request.room.large_size(Kind::Photo, Pose::Upright);
+    let key = request.key;
+    match stills::show_photo(context, request.source, screen) {
+        Ok(still) if shared.board.lock().is_photo_wanted(key) => {
+            let mut picture = still.picture;
+            shared.show_photo(&mut picture);
+        }
+        Ok(_) => {} // the screen wants another photo now; the picture is dropped
+        Err(e) => {
+            log!("gallery: the photo shown: {e}");
+            shared.set_note(Note::Unreadable);
+        }
+    }
+}
+
 fn work(shared: &Shared, format: PixelFormat) -> ! {
     let decoders = Decoders::new(Crew::on_cores("gallery", &CORES));
     loop {
@@ -314,6 +343,7 @@ fn work(shared: &Shared, format: PixelFormat) -> ! {
                 shared.rest();
             }
             Job::Count => count(shared),
+            Job::Photo => run_photo(shared, format, &decoders),
         }
     }
 }
@@ -342,6 +372,19 @@ impl Gallery {
         if self.shared.board.lock().set_wanted(request, pixel_changes) {
             self.shared.board.notify();
         }
+    }
+
+    /// Sets the photo shown large outside the rolls, none where no such screen shows.
+    pub fn show_photo(&self, photo: Option<PhotoRequest>) {
+        if self.shared.board.lock().set_photo(photo) {
+            self.shared.board.notify();
+        }
+    }
+
+    /// Swaps in the decoded picture of the photo shown large, if one came; true where it did.
+    pub fn latest_photo(&self, picture: &mut Picture) -> bool {
+        let mut board = self.shared.board.lock();
+        board.take_photo(picture)
     }
 
     /// Adds the photos the pixel cam redrew, whose shown pictures are out of date.

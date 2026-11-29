@@ -21,7 +21,7 @@ use crate::ui::screen::bar::BarWords;
 use crate::ui::screen::finder::ROW_BLOCKS;
 use crate::ui::screen::input::{Touch, tapped};
 use crate::ui::screen::roll::roll_name;
-use crate::ui::screen::{Screen, seconds_since};
+use crate::ui::screen::{Screen, View, seconds_since};
 use alloc::string::String;
 
 // The shape phones send a picture in upright, width to height: a far picture of it keeps the room's whole height beside this side's.
@@ -216,6 +216,24 @@ impl Ui {
             }
             RollForm::Captioned => draw_captioned(pen, &kit, cells, has_arrow, caption),
         }
+    }
+
+    pub(in crate::ui) fn view_photo<'a>(&self, word: &'a mut String) -> View<'a> {
+        word.clear();
+        let has_note = self.note.is_some();
+        if let Some((note, _)) = &self.note {
+            word.push_str(note);
+        }
+        View::Photo { word, has_note }
+    }
+
+    pub(in crate::ui) fn draw_photo(&self, pen: &mut Pen<'_, '_>, word: &str, has_note: bool) {
+        pen.fill(pen.bounds(), self.roles.background);
+        if self.has_roll_picture() {
+            self.draw_roll(pen);
+        }
+        let words = BarWords { status: has_note.then_some(word), ..BarWords::default() };
+        self.draw_bar(pen, roll_name(Kind::Photo), &words);
     }
 
     pub(in crate::ui) fn draw_gallery(&self, pen: &mut Pen<'_, '_>, kind: Kind, word: (&str, bool), caption: &str) {

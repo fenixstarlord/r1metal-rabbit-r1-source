@@ -10,7 +10,7 @@ use r1_funcore::domain::chat::{CORE_FILE, KNOWLEDGE_FILE, STATE_FILE, THREAD_FIL
 use r1_funcore::domain::paper::names::TEXT_EXTENSION;
 use r1_funcore::domain::paper::sheet;
 use r1_funcore::storage::paths::Listed;
-use r1_funcore::storage::{CHAT, CHAT_DAYS, CHAT_PRIVATE, CHAT_TALK};
+use r1_funcore::storage::{CHAT, CHAT_DAYS, CHAT_PHOTOS, CHAT_PRIVATE, CHAT_TALK, PICTURE_EXTENSION};
 use std::io;
 
 pub(super) fn read(data: &Data) -> io::Result<Store> {
@@ -81,6 +81,19 @@ pub(super) fn every_day(data: &Data) -> Vec<(String, Vec<Entry>)> {
     talk_days(data).into_iter().map(|day| (day.clone(), entries(data, &day))).collect()
 }
 
+// Keeps a photo beside its day's conversation, by its path from the partition's root; none where it cannot be kept.
+pub(super) fn keep_photo(data: &Data, now: &Moment, jpeg: &[u8]) -> Option<String> {
+    let directory = transcript::photo_directory(now);
+    let stem = transcript::photo_stem(now);
+    match data.save(&directory, &stem, PICTURE_EXTENSION, jpeg) {
+        Ok(name) => Some(format!("{directory}/{name}")),
+        Err(e) => {
+            log!("chat: the photo is not kept: {e}");
+            None
+        }
+    }
+}
+
 pub(super) fn write_entry(data: &Data, now: &Moment, entry: &Entry, robot: Option<&str>) -> io::Result<String> {
     let day = now.to_compact_date();
     let name = transcript::file_name(&day);
@@ -100,10 +113,10 @@ pub(super) fn read_recall_days(data: &Data, today: &str) -> Vec<(String, String)
     recall.iter().filter_map(|day| recollection(data, day).map(|text| (day.clone(), text))).collect()
 }
 
-// Removes a day's words and recollection.
+// Removes a day's words, recollection and photos.
 pub(super) fn forget_day(data: &Data, day: &str) -> io::Result<()> {
     let name = transcript::file_name(day);
-    data.remove(CHAT_TALK, &name).and(data.remove(CHAT_DAYS, &name))
+    data.remove(CHAT_TALK, &name).and(data.remove(CHAT_DAYS, &name)).and(data.discard(CHAT_PHOTOS, day))
 }
 
 // True while the day's words are kept.
@@ -117,4 +130,31 @@ pub(super) fn unsettled_days(data: &Data, today: &str) -> Vec<(String, bool)> {
 
 pub(super) fn write_day(data: &Data, day: &str, moment: &Moment, text: &str) -> io::Result<()> {
     data.put(CHAT_DAYS, &transcript::file_name(day), recollect::to_day_file(moment, text).as_bytes())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::storage::scratch;
+
+    #[test]
+    fn photo_kept_beside_its_day() {
+        let root = scratch("chat-photo");
+        let data = Data::with_root(&root);
+        let now = Moment::from_seconds(1_792_159_320);
+        let first = keep_photo(&data, &now, b"one");
+        let second = keep_photo(&data, &now, b"two");
+        assert_eq!(
+            (first, second),
+            (
+                Some(String::from("chat/photos/20261016/140200.jpg")),
+                Some(String::from("chat/photos/20261016/140200_1.jpg"))
+            ),
+            "a second's clash takes the next free name"
+        );
+        assert_eq!(std::fs::read(root.join("chat/photos/20261016/140200_1.jpg")).unwrap(), b"two");
+        forget_day(&data, "20261016").unwrap();
+        assert!(!root.join("chat/photos/20261016").exists(), "a day forgotten takes its photos with it");
+        std::fs::remove_dir_all(root).unwrap();
+    }
 }

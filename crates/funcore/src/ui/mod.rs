@@ -130,9 +130,12 @@ pub struct Ui {
     hold_start: Option<u64>,
     talk_start: Option<(u64, Screen)>,
     pressed_on: Option<Option<Screen>>,
+    pending_click: Option<screen::input::PendingClick>,
+    is_double_click: bool,
     used_at: Option<u64>,
     input_at: Option<u64>,
-    is_dark: bool,
+    is_dark_under_task: bool,
+    is_dark_by_click: bool,
     is_touch_swallowed: bool,
     does_redraw: bool,
     touch: Option<Touch>,
@@ -270,9 +273,12 @@ impl Ui {
             hold_start: None,
             talk_start: None,
             pressed_on: None,
+            pending_click: None,
+            is_double_click: false,
             used_at: None,
             input_at: None,
-            is_dark: false,
+            is_dark_under_task: false,
+            is_dark_by_click: false,
             is_touch_swallowed: false,
             does_redraw: true,
             touch: None,
@@ -558,7 +564,7 @@ impl Ui {
 
     /// True while the screen wants a new frame every refresh.
     pub fn is_animating(&self) -> bool {
-        if self.is_dark || !self.is_awake() {
+        if self.is_dark() || !self.is_awake() {
             return false;
         }
         let does_robot_move = self.does_robot_live() && self.robot.is_moving();
@@ -611,7 +617,7 @@ impl Ui {
             && (self.rolls.grid.is_growing() || !self.rolls.carousel.is_resting() || is_rolling);
         let is_passing = self.passage.is_some_and(|passage| passage.motion != Motion::Print) || self.does_window_move();
         let is_dealing = self.screen == Some(Screen::Themes) && self.themes.cards_due != 0;
-        does_roll_move || !self.is_dark && (is_passing || is_dealing || self.does_chat_repaint())
+        does_roll_move || !self.is_dark() && (is_passing || is_dealing || self.does_chat_repaint())
     }
 
     /// When `tick` or `fade` has to run even if no event comes.
@@ -623,10 +629,10 @@ impl Ui {
             self.used_at.filter(|_| !self.is_in_use() && is_billed).map(|at| at + screen::sleep::IDLE_TO_SLEEP_NS);
         let darkening = self
             .input_at
-            .filter(|_| self.is_unwatched() && !self.is_dark && !self.charge.is_plugged)
+            .filter(|_| self.is_unwatched() && !self.is_dark() && !self.charge.is_plugged)
             .map(|at| at + screen::sleep::DARK_UNDER_TASK_NS);
         let note = self.note.as_ref().and_then(|note| note.1);
-        let robot = self.robot.deadline().filter(|_| self.does_robot_live() && !self.is_dark);
+        let robot = self.robot.deadline().filter(|_| self.does_robot_live() && !self.is_dark());
         let keys = self.keys_up().and_then(|id| self.keyboard(id).deadline());
         let (safe, hold) = (self.safe_due(), self.hold_due());
         let row = self.painting.row_due.filter(|_| self.do_photos_show());
@@ -635,8 +641,9 @@ impl Ui {
             self.translator.running.due(self.screen == Some(Screen::Talk)),
         ];
         let voices = self.voices().map(|voice| voice.0.stopwatch.due(voice.1));
-        let caret = self.caret.due_ns.filter(|_| !self.is_dark);
-        let ticks = self.ticking.due().filter(|_| !self.is_dark);
+        let caret = self.caret.due_ns.filter(|_| !self.is_dark());
+        let ticks = self.ticking.due().filter(|_| !self.is_dark());
+        let click = self.click_deadline();
         let due = [
             minute,
             talk,
@@ -650,6 +657,7 @@ impl Ui {
             row,
             caret,
             ticks,
+            click,
             self.bell_due(),
             self.call_due(),
         ];
@@ -660,6 +668,9 @@ impl Ui {
     pub fn tick(&mut self, now_ns: u64) -> Option<Action> {
         if !self.is_awake() {
             return None;
+        }
+        if let Some(action) = self.take_click(now_ns) {
+            return Some(action);
         }
         self.ticking.tick_ns = now_ns;
         self.let_go_finder();
@@ -749,6 +760,7 @@ impl Ui {
     }
 
     fn leave_screen(&mut self) {
+        self.leave_shown();
         self.leave_chat();
         self.leave_pokedex();
         self.leave_web();

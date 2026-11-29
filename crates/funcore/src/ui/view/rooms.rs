@@ -4,12 +4,14 @@ use crate::gfx::motion::Edge;
 use crate::gfx::pen::Pen;
 use crate::gfx::{Picture, Rect};
 use crate::ui::Ui;
+use crate::ui::bar;
 use crate::ui::edit::{band_aim, band_foot, band_height, band_top};
 use crate::ui::field::draw_field;
 use crate::ui::keys::Keyboard;
 use crate::ui::robot::Seat;
 use crate::ui::screen::Screen;
 use crate::ui::screen::bar::BarWords;
+use crate::ui::screen::tree::CAMERA_ICON;
 use crate::ui::screen::typing::KeyboardId;
 use crate::ui::screen::voice::{PageId, Voice};
 use crate::ui::textroom::talk::{Line, LineKind, TalkForm, TalkStyle};
@@ -564,10 +566,31 @@ impl Ui {
         }
     }
 
-    fn draw_chat_large(&self, pen: &mut Pen<'_, '_>, caption: &str, hint: &str) {
+    // The square a finger on the conversation's camera icon lifts in, where the theme's bar shows it.
+    pub(in crate::ui) fn camera_icon_area(&self) -> Option<Rect> {
+        if !self.look().bar.has_camera || !self.does_camera_icon_show() {
+            return None;
+        }
+        if self.is_chat_robot_large() && self.chat_visible_room().y > self.ruler.bar() {
+            let seat = self.chat_seat();
+            let top = round(seat.y + seat.height) + self.ruler.gap;
+            return Some(bar::camera_caption_area(&self.ruler, top));
+        }
+        Some(bar::camera_area(&self.ruler))
+    }
+
+    fn draw_chat_large(&self, pen: &mut Pen<'_, '_>, caption: &str, hint: &str, camera: Option<&str>) {
         let (ruler, roles, seat) = (&self.ruler, self.roles, self.chat_seat());
-        let room = ruler.body.text_width(caption).min(ruler.width - 2 * ruler.gap);
-        let at = ((ruler.width - room) / 2, round(seat.y + seat.height) + ruler.gap);
+        let caption_top = round(seat.y + seat.height) + ruler.gap;
+        let (mut left, mut caption_room) = (ruler.gap, ruler.width - 2 * ruler.gap);
+        if let Some(icon) = camera {
+            let area = bar::camera_caption_area(ruler, caption_top);
+            bar::draw_camera(pen, &self.kit(), icon, area);
+            left = area.right() + ruler.gap;
+            caption_room = (ruler.width - left - ruler.gap).max(0);
+        }
+        let room = ruler.body.text_width(caption).min(caption_room);
+        let at = (left + (caption_room - room) / 2, caption_top);
         draw_field(&self.kit(), pen, &ruler.body, at, caption, room, roles.text_dim);
         if round(self.chat.band.at) >= self.chat_band_height() {
             let width = ruler.body.text_width(hint);
@@ -584,6 +607,7 @@ impl Ui {
         (caption, hint): (&str, &str),
     ) {
         let (ruler, roles) = (&self.ruler, self.roles);
+        let camera = self.camera_icon_area().is_some().then_some(CAMERA_ICON);
         self.chat.room.plate.as_room().draw(pen, ruler.room());
         self.draw_meter(pen);
         self.draw_chat_cursor(pen);
@@ -595,8 +619,8 @@ impl Ui {
             self.draw_disc(pen, self.chat.voice.is_talking);
         }
         if self.is_chat_robot_large() && visible.y > ruler.bar() {
-            return self.draw_chat_large(pen, caption, hint);
+            return self.draw_chat_large(pen, caption, hint, camera);
         }
-        self.draw_bar(pen, name, words);
+        self.draw_bar_with_camera(pen, name, words, camera);
     }
 }

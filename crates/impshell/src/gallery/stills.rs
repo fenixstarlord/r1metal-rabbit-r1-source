@@ -6,7 +6,7 @@ use r1_funcore::codec::jpeg::Jpeg;
 use r1_funcore::domain::gallery::items::Item;
 use r1_funcore::domain::gallery::state::Open;
 use r1_funcore::domain::gallery::stills::{self, Cache, Next, Still};
-use r1_funcore::domain::gallery::{Kind, Label, Thumbnail};
+use r1_funcore::domain::gallery::{Kind, Label, PhotoSource, Thumbnail};
 use r1_funcore::gfx::{to_cover, to_fit};
 use r1_funcore::storage::PICTURES;
 use std::io::{self, Read};
@@ -19,7 +19,11 @@ pub(super) struct DecodeBuffers {
 }
 
 pub(super) fn read(data: &Data, name: &str, bytes: &mut Vec<u8>) -> io::Result<()> {
-    let mut file = data.open(PICTURES, name)?;
+    read_from(data, PICTURES, name, bytes)
+}
+
+fn read_from(data: &Data, directory: &str, name: &str, bytes: &mut Vec<u8>) -> io::Result<()> {
+    let mut file = data.open(directory, name)?;
     bytes.clear();
     bytes.reserve(file.metadata()?.len() as usize);
     file.read_to_end(bytes).map(drop)
@@ -66,6 +70,34 @@ fn decode_file(
     with_file(context, name, |bytes, planes| {
         decode(bytes, to_size, context.format, None, planes).map_err(|e| sys::invalid(e.to_string()))
     })
+}
+
+// The picture of the photo shown large outside the rolls, from the bytes that wait or from its kept file.
+pub(super) fn show_photo(context: Context, source: PhotoSource, screen: (usize, usize)) -> io::Result<Still> {
+    let mut buffers = context.decoders.take_buffers();
+    let result: io::Result<Still> = match source {
+        PhotoSource::Waiting(bytes) => decode(
+            &bytes,
+            |size| to_fit(size, screen),
+            context.format,
+            Some(&context.decoders.crew),
+            &mut buffers.planes,
+        )
+        .map_err(|e| sys::invalid(e.to_string())),
+        PhotoSource::Kept { directory, name } => read_from(context.data, &directory, &name, &mut buffers.bytes)
+            .and_then(|()| {
+                decode(
+                    &buffers.bytes,
+                    |size| to_fit(size, screen),
+                    context.format,
+                    Some(&context.decoders.crew),
+                    &mut buffers.planes,
+                )
+                .map_err(|e| sys::invalid(e.to_string()))
+            }),
+    };
+    context.decoders.put_buffers(buffers);
+    result
 }
 
 // The small picture of the file `name`, which shows for the photo whose file as taken is `file`.

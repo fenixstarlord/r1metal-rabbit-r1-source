@@ -56,7 +56,7 @@ pub(crate) struct Rolls {
     pub(crate) store: Store<Thumbnail>,
     pub(crate) picture: Picture,
     // The item the gallery's last large picture is of, and its file as the camera took it.
-    shown: Option<(usize, String)>,
+    pub(in crate::ui) shown: Option<(usize, String)>,
     pub(crate) id: u64,
     pub(crate) is_current: bool,
     pub(crate) carousel: Carousel,
@@ -105,7 +105,7 @@ fn write_speech(ui: &Ui, text: &mut String) {
 }
 
 impl Ui {
-    fn roll_room(&self) -> Room {
+    pub(in crate::ui) fn roll_room(&self) -> Room {
         let ruler = &self.ruler;
         Room { screen: (ruler.width.max(0) as usize, ruler.height.max(0) as usize), bar: ruler.bar().max(0) as usize }
     }

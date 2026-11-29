@@ -97,6 +97,8 @@ pub(super) enum Screen {
     Finder(Kind),
     Grid(Kind),
     Roll(Kind),
+    // A photo shown large outside the rolls.
+    Shown,
     Brightness,
     Volume,
     Themes,
@@ -115,6 +117,7 @@ impl Screen {
     pub(in crate::ui) const fn parent(self) -> Option<Screen> {
         Some(match self {
             Screen::Roll(kind) => Screen::Grid(kind),
+            Screen::Shown => Screen::Chat,
             Screen::BellEntry => Screen::Bell,
             Screen::Rundown => Screen::Rundowns,
             Screen::Spending => Screen::Cost,
@@ -188,6 +191,10 @@ pub(super) enum View<'a> {
         words: BarWords<'a>,
         caption: &'a str,
         hint: &'a str,
+    },
+    Photo {
+        word: &'a str,
+        has_note: bool,
     },
     Password {
         name: &'a str,

@@ -190,7 +190,18 @@ most of a turn's wait is the agent's. Not checked: continuing a session another 
 sessions are listed; "Test first" item 1 stays open).
 
 **4. Photos**
-A photo taken for the robot goes with the next message. Check: Hermes describes it.
+A photo taken for the robot goes with the next message. A camera icon in the conversation's bar opens the
+photo viewfinder over the conversation, so a photo can be taken from the chat as well as from the camera
+(owner, 2026-11-28). Check: Hermes describes a photo taken either way.
+In the conversation a photo shows as a paper-clip icon, the one waiting for the next message and every one
+sent, and a touch on it opens the photo; a photo sent is kept on the data partition beside the day's
+conversation, so it opens later too (owner, 2026-11-28). Check: a tap on a sent photo's paper clip opens it
+after a restart.
+A double click of the button turns the screen off, as a long task darkens it: backlight and panel off,
+everything else running, and the next press turns it on; standby's own timeout then sleeps the device as
+before. A click waits 0.3 s for a second before it acts, to be made shorter once tried (owner,
+2026-11-28). Check: a double click darkens the screen on any screen, on battery and on a cable, and a
+single click still acts after the wait.
 
 **5. Notes to Speakr**
 The owner sets up the Speakr site's router as in phase 1, step 1, for Speakr's port. The Speakr tunnel

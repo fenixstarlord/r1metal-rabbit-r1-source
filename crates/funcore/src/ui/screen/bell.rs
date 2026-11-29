@@ -166,7 +166,8 @@ impl Ui {
             return None;
         }
         self.bells.rung.extend(due);
-        (self.bells.start_s, self.bells.is_changed, self.is_dark) = (Some(utc), true, false);
+        (self.bells.start_s, self.bells.is_changed, self.is_dark_under_task, self.is_dark_by_click) =
+            (Some(utc), true, false, false);
         if self.bells.window.is_open {
             self.lay_ring();
         } else {
@@ -250,7 +251,7 @@ impl Ui {
     }
 
     fn does_bell_show(&self) -> bool {
-        !self.is_dark && self.does_time_show()
+        !self.is_dark() && self.does_time_show()
     }
 
     pub(super) fn update_bell(&mut self, utc: u64) -> bool {

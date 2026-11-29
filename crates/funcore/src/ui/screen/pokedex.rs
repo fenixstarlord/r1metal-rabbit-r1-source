@@ -12,9 +12,9 @@ use crate::domain::scene::{KEYS, POKEDEX};
 use crate::domain::uses::Use;
 use crate::domain::voice::{Bid, Phase};
 use crate::gfx::measures::PHI;
-use crate::ui::Ui;
 use crate::ui::keys::take_typed;
 use crate::ui::words::{HOLD_TO_TALK, VOICE};
+use crate::ui::{HOLD_TO_TALK_NS, Ui};
 use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -190,8 +190,8 @@ impl Ui {
     }
 
     pub(super) fn press_pokedex(&mut self, now_ns: u64) {
+        self.hold_start = Some(now_ns);
         if self.pokedex.is_typing {
-            self.hold_start = Some(now_ns);
             return;
         }
         self.pokedex.voice.is_talking = true;
@@ -199,12 +199,30 @@ impl Ui {
     }
 
     pub(super) fn release_pokedex(&mut self, now_ns: u64) {
-        if core::mem::take(&mut self.pokedex.voice.is_talking) {
+        let hold_ns = self.hold_start.take().map(|start_ns| now_ns.saturating_sub(start_ns));
+        if self.pokedex.voice.is_talking {
+            if hold_ns.is_some_and(|hold_ns| hold_ns < HOLD_TO_TALK_NS) {
+                self.defer_click(Screen::Pokedex, now_ns);
+                return;
+            }
+            self.pokedex.voice.is_talking = false;
             self.pokedex.bids.push(Bid::Send);
             return;
         }
-        if self.pokedex.is_typing && self.hold_start.take().is_some() && self.pokedex.keys.ask_done() {
+        if self.pokedex.is_typing && hold_ns.is_some() && self.pokedex.keys.ask_done() {
             self.send_pokedex(now_ns);
+        }
+    }
+
+    pub(super) fn click_pokedex_after_wait(&mut self) {
+        if core::mem::take(&mut self.pokedex.voice.is_talking) {
+            self.pokedex.bids.push(Bid::Send);
+        }
+    }
+
+    pub(super) fn drop_pokedex_recording(&mut self) {
+        if core::mem::take(&mut self.pokedex.voice.is_talking) {
+            self.pokedex.bids.push(Bid::Drop);
         }
     }
 
@@ -249,7 +267,57 @@ impl Ui {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::base::pixel::PixelFormat;
     use crate::domain::pokedex::entry::tests::answer;
+    use crate::input::Event;
+    use crate::ui::HOLD_TO_TALK_NS;
+    use crate::ui::screen::input::DOUBLE_CLICK_NS;
+    use alloc::vec::Vec;
+
+    const MS: u64 = 1_000_000;
+
+    fn fresh_ui() -> Ui {
+        let mut ui = Ui::new(480, 640, PixelFormat::XRGB8888, Vec::new());
+        ui.open_pokedex();
+        let _ = ui.take_pokedex_bids();
+        ui
+    }
+
+    fn press(ui: &mut Ui, at: u64) {
+        ui.handle(Event::PttDown, at);
+        let _ = ui.take_pokedex_bids();
+    }
+
+    #[test]
+    fn short_press_waits_before_looking_the_name_up() {
+        let mut ui = fresh_ui();
+        press(&mut ui, 0);
+        ui.handle(Event::PttUp, 10 * MS);
+        assert!(ui.take_pokedex_bids().is_empty(), "the short recording waits");
+        assert!(ui.tick(10 * MS + DOUBLE_CLICK_NS).is_none());
+        assert!(matches!(ui.take_pokedex_bids().as_slice(), [Bid::Send]), "it sends the name once the wait is over");
+    }
+
+    #[test]
+    fn double_click_drops_both_and_sends_nothing() {
+        let mut ui = fresh_ui();
+        press(&mut ui, 0);
+        ui.handle(Event::PttUp, 10 * MS);
+        ui.handle(Event::PttDown, 100 * MS);
+        ui.handle(Event::PttUp, 120 * MS);
+        assert!(ui.is_dark(), "a double click darkens the Pokédex");
+        assert!(matches!(ui.take_pokedex_bids().as_slice(), [Bid::Drop]), "both short recordings are dropped");
+        assert!(ui.tick(10 * MS + DOUBLE_CLICK_NS).is_none());
+        assert!(ui.take_pokedex_bids().is_empty(), "nothing is sent after the wait");
+    }
+
+    #[test]
+    fn hold_sends_at_once() {
+        let mut ui = fresh_ui();
+        press(&mut ui, 0);
+        ui.handle(Event::PttUp, HOLD_TO_TALK_NS);
+        assert!(matches!(ui.take_pokedex_bids().as_slice(), [Bid::Send]), "a hold sends at once");
+    }
 
     #[test]
     fn entry_text() {

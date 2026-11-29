@@ -153,11 +153,13 @@ impl Ui {
         self.redeal_power()
     }
 
-    // A cable put in or pulled is use of the device, and lights a screen dark under a task as it comes.
+    // A cable put in or pulled is use of the device, and lights a dark screen as it comes.
     fn note_replug(&mut self, is_replugged: bool, now_ns: u64) {
         if is_replugged {
             (self.used_at, self.input_at) = (Some(now_ns), Some(now_ns));
-            self.is_dark &= !self.charge.is_plugged;
+            if self.charge.is_plugged {
+                (self.is_dark_under_task, self.is_dark_by_click) = (false, false);
+            }
         }
     }
 

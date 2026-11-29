@@ -6,9 +6,9 @@ use alloc::string::String;
 /// The log line of a backlight whose device has not appeared.
 pub const NO_DEVICE_LINE: &str = "backlight: waiting for the device";
 
-/// The log line of the screen going dark under a task, or lit again.
+/// The log line of the screen going dark, or lit again.
 pub const fn to_dark_line(is_dark: bool) -> &'static str {
-    if is_dark { "screen: dark under a task nobody watches" } else { "screen: lit" }
+    if is_dark { "screen: dark" } else { "screen: lit" }
 }
 
 /// The log line of a brightness set.
@@ -36,7 +36,7 @@ impl Light {
         self.has_no_device = false;
     }
 
-    /// Takes whether the interface wants the screen dark under a task nobody watches; the change where there is one.
+    /// Takes whether the interface wants the screen dark, during a task or by a double click; the change where there is one.
     pub const fn set_dark(&mut self, is_awake: bool, is_dark: bool) -> Option<bool> {
         if !is_awake || is_dark == self.is_unlit {
             return None;
@@ -126,10 +126,7 @@ mod tests {
 
     #[test]
     fn light_lines() {
-        assert_eq!(
-            (to_dark_line(true), to_dark_line(false)),
-            ("screen: dark under a task nobody watches", "screen: lit")
-        );
+        assert_eq!((to_dark_line(true), to_dark_line(false)), ("screen: dark", "screen: lit"));
         assert_eq!(to_level_line(60, 128), "backlight: 60 %, level 128");
     }
 }

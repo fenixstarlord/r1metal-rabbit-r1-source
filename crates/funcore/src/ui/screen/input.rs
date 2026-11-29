@@ -13,6 +13,13 @@ use alloc::string::String;
 const SWIPE_EDGE_DIVISOR: i32 = 16;
 const SWIPE_TRAVEL_DIVISOR: i32 = 8;
 pub(super) const STEP_LINES: i32 = 4;
+// The owner chose 300 ms for the wait of a single click, to be shortened once tried.
+pub(super) const DOUBLE_CLICK_NS: u64 = 300_000_000;
+
+pub(in crate::ui) struct PendingClick {
+    screen: Option<Screen>,
+    due_ns: u64,
+}
 
 /// The screen that follows the device's pose.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -183,6 +190,14 @@ impl Ui {
     fn lift_finger(&mut self, screen: Option<Screen>, armed: Option<(usize, Stamp)>, now_ns: u64) -> Option<Action> {
         let touch = self.touch.take().filter(|touch| !touch.is_spent)?;
         let span = (touch.start, touch.at);
+        if let Some(clip) = self.clip_at(span) {
+            self.open_chat_photo(&clip);
+            return None;
+        }
+        if self.is_on_camera_icon(span) {
+            self.open_chat_camera();
+            return None;
+        }
         if self.is_on_robot(touch.start) && self.is_on_robot(touch.at) && self.robot_beckon().is_some() {
             self.enter_rail_screen();
             return self.robot_beckon().and_then(|beckon| self.act_on_robot(beckon, now_ns));
@@ -213,7 +228,8 @@ impl Ui {
         self.squeeze(true, now_ns);
     }
 
-    fn click(&mut self, screen: Option<Screen>, now_ns: u64) -> Option<Action> {
+    // A press let go before it is a hold waits for a second press before it acts.
+    fn note_click(&mut self, screen: Option<Screen>, now_ns: u64) -> Option<Action> {
         if self.hold_start.take().is_none() {
             // A hold on a list that takes a request ends as the button is let go, and what was said goes.
             for list in RequestList::ALL {
@@ -222,6 +238,91 @@ impl Ui {
             return None;
         }
         self.squeeze(false, now_ns);
+        if self.keys_up().is_some() {
+            return self.click_now(screen, now_ns);
+        }
+        self.pending_click = Some(PendingClick { screen, due_ns: now_ns + DOUBLE_CLICK_NS });
+        None
+    }
+
+    // True if the press is the second of a double click, which then clicks nothing.
+    pub(in crate::ui) fn take_click_press(&mut self, now_ns: u64) -> bool {
+        if self.is_double_click {
+            return true;
+        }
+        let Some(click) = &self.pending_click else {
+            return false;
+        };
+        if now_ns >= click.due_ns {
+            return false;
+        }
+        self.is_double_click = true;
+        self.squeeze(true, now_ns);
+        true
+    }
+
+    // True if the release ends a double click, which darkens the screen and drops what the presses recorded.
+    pub(in crate::ui) fn take_click_release(&mut self, now_ns: u64) -> bool {
+        if !self.is_double_click {
+            return false;
+        }
+        self.is_double_click = false;
+        self.squeeze(false, now_ns);
+        if let Some(click) = self.pending_click.take() {
+            self.drop_click(click.screen);
+        }
+        self.darken_by_click();
+        true
+    }
+
+    pub(in crate::ui) fn click_deadline(&self) -> Option<u64> {
+        self.pending_click.as_ref().filter(|_| !self.is_double_click).map(|click| click.due_ns)
+    }
+
+    // Acts the click whose wait is over; none while the wait runs.
+    pub(in crate::ui) fn take_click(&mut self, now_ns: u64) -> Option<Action> {
+        let is_due = self.pending_click.as_ref().is_some_and(|click| !self.is_double_click && now_ns >= click.due_ns);
+        if !is_due {
+            return None;
+        }
+        let click = self.pending_click.take()?;
+        self.does_redraw = true;
+        match click.screen {
+            Some(Screen::Chat) => {
+                self.click_chat_after_wait();
+                None
+            }
+            Some(Screen::Web) => {
+                self.click_web_after_wait(now_ns);
+                None
+            }
+            Some(Screen::Pokedex) => {
+                self.click_pokedex_after_wait();
+                None
+            }
+            Some(Screen::Conversation) => {
+                self.click_conversation_after_wait();
+                None
+            }
+            screen => self.click_now(screen, now_ns),
+        }
+    }
+
+    pub(super) fn defer_click(&mut self, screen: Screen, now_ns: u64) {
+        self.pending_click = Some(PendingClick { screen: Some(screen), due_ns: now_ns + DOUBLE_CLICK_NS });
+    }
+
+    fn drop_click(&mut self, screen: Option<Screen>) {
+        match screen {
+            Some(Screen::Chat) => self.drop_chat_recording(),
+            Some(Screen::Web) => self.drop_web_recording(),
+            Some(Screen::Pokedex) => self.drop_pokedex_recording(),
+            Some(Screen::Conversation) => self.drop_conversation_recording(),
+            _ => {}
+        }
+    }
+
+    fn click_now(&mut self, screen: Option<Screen>, now_ns: u64) -> Option<Action> {
         if self.does_rail_lead() {
             self.enter_rail_screen();
             return None;
@@ -279,6 +380,7 @@ impl Ui {
             Some(Screen::Memos) => self.pick_memo(),
             Some(Screen::Memo) => self.act_on_memo(now_ns),
             Some(Screen::Roll(Kind::Video)) => return Some(Action::Play),
+            Some(Screen::Shown) => self.go_back(now_ns),
             Some(Screen::Clock) => self.choose_next_part(),
             Some(Screen::Bell) => self.pick_bell(),
             Some(Screen::BellEntry) => self.act_on_bell_entry(now_ns),
@@ -313,6 +415,7 @@ impl Ui {
             Some(Screen::Rundown) => self.wheel_rundown(detents),
             Some(Screen::Key) => self.wheel_key(detents),
             Some(Screen::Link | Screen::Safe) => {}
+            Some(Screen::Shown) => {}
             Some(Screen::Brightness | Screen::Volume) => self.adjust(-detents.signum()),
             Some(Screen::Clock) => return self.wheel_clock(-detents.signum()),
             Some(Screen::Finder(Kind::Video)) if self.finder.recording.is_some() => {}
@@ -345,6 +448,12 @@ impl Ui {
         self.caret.due_ns = self.caret.due_ns.map(|_| now_ns + CARET_NS);
         self.does_redraw = true;
         let pressed = if matches!(event, Event::PttUp) { self.pressed_on.take() } else { None };
+        if matches!(event, Event::PttDown) && self.take_click_press(now_ns) {
+            return None;
+        }
+        if matches!(event, Event::PttUp) && self.take_click_release(now_ns) {
+            return None;
+        }
         if let Some(does_show) = self.swallow(event) {
             if event == Event::PttDown {
                 self.press_waking(false, now_ns);
@@ -391,7 +500,7 @@ impl Ui {
                 None
             }
             (Event::PttUp, Some(Screen::Chat)) => {
-                self.release_chat();
+                self.release_chat(now_ns);
                 None
             }
             (Event::PttDown, Some(Screen::Pokedex)) => {
@@ -422,8 +531,123 @@ impl Ui {
                 self.press(now_ns);
                 None
             }
-            (Event::PttUp, _) => self.click(screen, now_ns),
+            (Event::PttUp, _) => self.note_click(screen, now_ns),
             (Event::Wheel(detents), _) => self.wheel(detents, screen, now_ns),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::base::pixel::PixelFormat;
+    use crate::hw::power::battery::Supply;
+    use crate::ui::HOLD_TO_TALK_NS;
+    use alloc::vec::Vec;
+
+    const T: u64 = 1_000_000_000;
+    const MS: u64 = 1_000_000;
+
+    fn fresh_ui() -> Ui {
+        let mut ui = Ui::new(480, 640, PixelFormat::XRGB8888, Vec::new());
+        ui.open_brightness();
+        ui
+    }
+
+    fn double_click(ui: &mut Ui, at: u64) {
+        ui.handle(Event::PttDown, at);
+        ui.handle(Event::PttUp, at + 10 * MS);
+        ui.handle(Event::PttDown, at + 100 * MS);
+        ui.handle(Event::PttUp, at + 120 * MS);
+    }
+
+    #[test]
+    fn single_click_acts_after_the_wait() {
+        let mut ui = fresh_ui();
+        ui.handle(Event::PttDown, T);
+        ui.handle(Event::PttUp, T + 10 * MS);
+        assert_eq!(ui.screen, Some(Screen::Brightness), "nothing acts while the wait runs");
+        assert!(ui.tick(T + 10 * MS).is_none());
+        assert_eq!(ui.screen, Some(Screen::Brightness), "the wait is not over");
+        assert!(ui.tick(T + 10 * MS + DOUBLE_CLICK_NS).is_none());
+        assert_eq!(ui.screen, None, "the click acts once the wait is over");
+    }
+
+    #[test]
+    fn double_click_darkens_and_clicks_nothing() {
+        let mut ui = fresh_ui();
+        double_click(&mut ui, T);
+        assert!(ui.is_dark(), "the second release darkens the screen");
+        assert_eq!(ui.screen, Some(Screen::Brightness), "neither click acts");
+        assert!(ui.tick(T + 10 * MS + DOUBLE_CLICK_NS + 1).is_none());
+        assert_eq!(ui.screen, Some(Screen::Brightness), "the first click is no more");
+        assert!(ui.is_dark(), "the dark stands");
+    }
+
+    #[test]
+    fn second_press_after_the_wait_is_another_click() {
+        let mut ui = fresh_ui();
+        ui.handle(Event::PttDown, T);
+        ui.handle(Event::PttUp, T + 10 * MS);
+        assert!(ui.tick(T + 10 * MS + DOUBLE_CLICK_NS).is_none());
+        assert_eq!(ui.screen, None, "the first click went home");
+        let next = T + 10 * MS + DOUBLE_CLICK_NS + MS;
+        ui.handle(Event::PttDown, next);
+        ui.handle(Event::PttUp, next + 10 * MS);
+        assert_eq!(ui.screen, None, "the new click waits too");
+        assert!(ui.tick(next + 10 * MS + DOUBLE_CLICK_NS).is_none());
+        assert_eq!(ui.screen, Some(Screen::Chat), "a click after the wait acts on its own");
+    }
+
+    #[test]
+    fn keyboard_click_keeps_its_timing() {
+        let mut ui = fresh_ui();
+        ui.screen = Some(Screen::Keyboard);
+        ui.handle(Event::PttDown, T);
+        ui.handle(Event::PttUp, T + 10 * MS);
+        assert!(ui.pending_click.is_none(), "a keyboard's click does not wait");
+    }
+
+    #[test]
+    fn hold_opens_at_once_and_is_no_click() {
+        let mut ui = Ui::new(480, 640, PixelFormat::XRGB8888, Vec::new());
+        ui.handle(Event::PttDown, T);
+        assert!(ui.tick(T + HOLD_TO_TALK_NS).is_none());
+        assert_eq!(ui.screen, Some(Screen::Chat), "the hold begins from its press");
+        assert!(ui.pending_click.is_none());
+        ui.handle(Event::PttUp, T + HOLD_TO_TALK_NS + 10 * MS);
+        assert!(ui.pending_click.is_none(), "a hold is no click");
+    }
+
+    #[test]
+    fn waking_press_lights_the_dark_and_clicks_nothing() {
+        let mut ui = fresh_ui();
+        double_click(&mut ui, T);
+        assert!(ui.is_dark());
+        let at = T + 2_000 * MS;
+        ui.handle(Event::PttDown, at);
+        assert!(!ui.is_dark(), "the press lights the screen");
+        assert!(ui.pending_click.is_none(), "the waking press is no first click");
+        ui.handle(Event::PttUp, at + 10 * MS);
+        assert_eq!(ui.screen, Some(Screen::Brightness), "its release clicks nothing");
+        assert!(ui.pending_click.is_none());
+    }
+
+    #[test]
+    fn double_click_darkens_on_a_cable() {
+        let mut ui = fresh_ui();
+        let _ = ui.set_battery(Some(80), Supply::Cable, T);
+        double_click(&mut ui, T);
+        assert!(ui.is_dark(), "a cable does not keep the double click from darkening");
+        assert!(ui.is_awake());
+    }
+
+    #[test]
+    fn double_click_dark_lasts_past_the_task_wait() {
+        let mut ui = fresh_ui();
+        double_click(&mut ui, T);
+        assert!(ui.tick(T + 120 * MS + super::super::sleep::DARK_UNDER_TASK_NS + MS).is_none());
+        assert!(ui.is_dark(), "no 15 s rule ends the dark of a double click");
+        assert!(ui.is_awake(), "the device is still up");
     }
 }

@@ -6,6 +6,7 @@ use crate::base::time::Moment;
 use crate::base::time::stamp::is_compact_day;
 use crate::domain::paper::names::TEXT_EXTENSION;
 use crate::domain::paper::sheet::HEAD_END;
+use crate::storage::CHAT_PHOTOS;
 use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -63,13 +64,37 @@ pub struct Entry {
     /// The time of day as `14:02`.
     pub time: String,
     pub text: String,
+    /// The kept file a shown photo is of, from the partition's root.
+    pub photo: Option<String>,
 }
 
 impl Entry {
     /// An entry at `now`'s time of day.
     pub fn new(kind: EntryKind, now: &Moment, text: &str) -> Entry {
-        Entry { kind, time: now.to_time_text(), text: text.trim().into() }
+        Entry { kind, time: now.to_time_text(), text: text.trim().into(), photo: None }
     }
+
+    /// A shown photo at `now`'s time of day, of its kept file where it has one.
+    pub fn shown(now: &Moment, photo: Option<String>) -> Entry {
+        Entry { kind: EntryKind::Shown, time: now.to_time_text(), text: String::new(), photo }
+    }
+}
+
+/// The directory a day's photos are kept in, from the partition's root.
+pub fn photo_directory(now: &Moment) -> String {
+    format!("{CHAT_PHOTOS}/{}", now.to_compact_date())
+}
+
+/// The name of a photo kept at that second, without its extension.
+pub fn photo_stem(now: &Moment) -> String {
+    format!("{:02}{:02}{:02}", now.hour, now.minute, now.second)
+}
+
+// A kept photo's path from the partition's root, at that second and count.
+#[cfg(test)]
+pub(crate) fn photo_file(now: &Moment, count: u32) -> String {
+    let name = crate::base::file_names::numbered_file(&photo_stem(now), crate::storage::PICTURE_EXTENSION, count);
+    format!("{}/{name}", now.to_compact_date())
 }
 
 pub(super) fn to_source_line(title: &str, url: &str) -> String {
@@ -119,7 +144,9 @@ fn to_labelled(entry: &Entry, robot: &str) -> String {
 /// The text an entry appends to the day's file, the file's head first where it has none.
 pub fn to_file_text(now: &Moment, entry: &Entry, robot: Option<&str>, has_head: bool) -> String {
     let head = if has_head { String::new() } else { to_file_head(now) };
-    let mark = format!("\n{MARK_OPEN}{} {}{MARK_CLOSE}\n", entry.kind.to_word(), entry.time);
+    let photo = entry.photo.as_deref().filter(|_| entry.kind == EntryKind::Shown);
+    let photo = photo.map(|photo| format!(" {photo}")).unwrap_or_default();
+    let mark = format!("\n{MARK_OPEN}{} {}{photo}{MARK_CLOSE}\n", entry.kind.to_word(), entry.time);
     head + &mark + &to_labelled(entry, robot.unwrap_or(DEFAULT_NAME))
 }
 
@@ -130,10 +157,14 @@ pub fn to_reading(entries: &[Entry], robot: Option<&str>) -> String {
     parts.join("\n")
 }
 
-fn parse_mark(line: &str) -> Option<(EntryKind, &str)> {
+fn parse_mark(line: &str) -> Option<(EntryKind, &str, Option<&str>)> {
     let mark = line.trim().strip_prefix(MARK_OPEN)?.strip_suffix(MARK_CLOSE)?;
-    let (word, time) = mark.rsplit_once(' ')?;
-    Some((EntryKind::parse(word)?, time))
+    let (word, rest) = ["you spoken", "you typed"]
+        .into_iter()
+        .find_map(|word| mark.strip_prefix(word)?.strip_prefix(' ').map(|rest| (word, rest)))
+        .or_else(|| mark.split_once(' '))?;
+    let (time, photo) = rest.split_once(' ').map_or((rest, None), |(time, photo)| (time, Some(photo.trim())));
+    Some((EntryKind::parse(word)?, time, photo.filter(|photo| !photo.is_empty())))
 }
 
 /// The entries of a day's file.
@@ -141,8 +172,9 @@ pub fn parse(file: &str) -> Vec<Entry> {
     let mut entries: Vec<Entry> = Vec::new();
     let mut has_passed_label = false;
     for line in file.lines() {
-        if let Some((kind, time)) = parse_mark(line) {
-            entries.push(Entry { kind, time: time.into(), text: String::new() });
+        if let Some((kind, time, photo)) = parse_mark(line) {
+            let photo = photo.filter(|_| kind == EntryKind::Shown).map(String::from);
+            entries.push(Entry { kind, time: time.into(), text: String::new(), photo });
             has_passed_label = false;
             continue;
         }
@@ -195,6 +227,44 @@ mod tests {
         assert_eq!(
             to_reading(&entries[2..4], None),
             "*Searched the web:*\n\n- wetter wien\n\n**Robot**, 14:02\n\nRegen ab Mittag.\n"
+        );
+    }
+
+    #[test]
+    fn shown_entry_round_trip() {
+        let now = Moment::from_seconds(NOW);
+        let photo = String::from("chat/photos/20261016/140200.jpg");
+        let entries = [Entry::shown(&now, Some(photo.clone())), Entry::shown(&now, None)];
+        let file: String =
+            entries.iter().enumerate().map(|(at, entry)| to_file_text(&now, entry, None, at > 0)).collect();
+        assert!(file.contains("<!-- shown 14:02 chat/photos/20261016/140200.jpg -->"));
+        assert_eq!(parse(&file), entries, "the photo's file comes back with its entry, and an entry without one");
+        let old = "<!-- shown 14:02 -->\n*Photo shown*\n";
+        assert_eq!(parse(old), [Entry { photo: None, ..Entry::shown(&now, None) }], "a day of before reads as now");
+    }
+
+    #[test]
+    fn photo_names_by_second() {
+        let now = Moment::from_seconds(NOW);
+        assert_eq!((photo_directory(&now), photo_stem(&now)), ("chat/photos/20261016".into(), "140200".into()));
+        assert_eq!(
+            [photo_file(&now, 0), photo_file(&now, 1)],
+            ["20261016/140200.jpg", "20261016/140200_1.jpg"],
+            "a second's clash takes the next free name"
+        );
+        struct Taken(&'static str);
+
+        impl crate::base::file_names::Names for Taken {
+            type Error = ();
+
+            fn has(&mut self, name: &str) -> Result<bool, ()> {
+                Ok(name == self.0)
+            }
+        }
+
+        assert_eq!(
+            crate::base::file_names::first_free(|count| photo_file(&now, count), Taken("20261016/140200.jpg")),
+            Ok("20261016/140200_1.jpg".into())
         );
     }
 

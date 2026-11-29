@@ -32,7 +32,13 @@ impl Layout for DeckLayout {
             room: RoomStyle { talk: TalkStyle::Cards, ..STAGE.room },
             keys: KeysStyle { is_carded: true },
             motion: Motion::Deal,
-            bar: BarStyle { text: BarText::Plain, has_figure: true, has_selection: true, has_pager: false },
+            bar: BarStyle {
+                text: BarText::Plain,
+                has_figure: true,
+                has_selection: true,
+                has_pager: false,
+                has_camera: true,
+            },
             corner: CornerStyle::Top,
             home: HomeStyle { has_stages: false, has_hero: true, seat: HomeSeat::Hero, ..STAGE.home },
             ..STAGE

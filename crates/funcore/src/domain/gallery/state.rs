@@ -3,7 +3,7 @@
 use super::player::{Ask, Player, VideoStep};
 use super::roll::RoundThumbnail;
 use super::show::Show;
-use super::{Errand, Kind, Note, RollRequest, Sending};
+use super::{Errand, Kind, Note, PhotoRequest, RollRequest, Sending};
 use crate::base::handoff::{Handover, Request};
 use crate::domain::magic::Order;
 use crate::domain::tally::{HomeView, Tally};
@@ -17,6 +17,7 @@ use alloc::vec::Vec;
 pub enum Job {
     Roll(Kind),
     Count,
+    Photo,
 }
 
 /// The result of a pass over an open photo.
@@ -68,6 +69,10 @@ pub struct State {
     view: Handover<Picture, (Kind, usize)>,
     // The file, as the camera took it, of the item whose picture `view` holds.
     view_file: String,
+    // The photo the screen shows large outside the rolls, the one still to decode, and the picture decoded.
+    photo_wanted: Option<PhotoRequest>,
+    photo_pending: Option<PhotoRequest>,
+    photo_view: Handover<Picture, ()>,
     last_count: CountKey,
 }
 
@@ -170,8 +175,42 @@ impl State {
         }
     }
 
-    /// The thread's next job: the requested roll, else a count for home.
+    /// The photo the screen wants shown large outside the rolls, where it changed.
+    pub fn set_photo(&mut self, photo: Option<PhotoRequest>) -> bool {
+        if self.photo_wanted == photo {
+            return false;
+        }
+        self.photo_wanted = photo.clone();
+        self.photo_pending = photo;
+        self.photo_view = Handover::default();
+        true
+    }
+
+    /// True while the photo with that key is the one the screen wants.
+    pub fn is_photo_wanted(&self, key: u64) -> bool {
+        self.photo_wanted.as_ref().is_some_and(|photo| photo.key == key)
+    }
+
+    /// The photo still to decode.
+    pub fn take_photo_job(&mut self) -> Option<PhotoRequest> {
+        self.photo_pending.take()
+    }
+
+    /// Swaps in the decoded picture of the photo shown large.
+    pub fn put_photo(&mut self, picture: &mut Picture) {
+        self.photo_view.put(picture, ());
+    }
+
+    /// Swaps out the decoded picture of the photo shown large, if one came; true where it did.
+    pub fn take_photo(&mut self, picture: &mut Picture) -> bool {
+        self.photo_view.take(picture, |_| true).is_some()
+    }
+
+    /// The thread's next job: a photo to show, the requested roll, else a count for home.
     pub fn take_job(&mut self) -> Option<Job> {
+        if self.photo_pending.is_some() {
+            return Some(Job::Photo);
+        }
         if let Some(request) = self.request.serve() {
             return Some(Job::Roll(request.kind));
         }
@@ -199,7 +238,7 @@ impl State {
 
     /// True while the thread holds no file, picture or decoder part.
     pub const fn is_off(&self) -> bool {
-        !self.request.is_busy
+        !self.request.is_busy && self.photo_pending.is_none()
     }
 }
 

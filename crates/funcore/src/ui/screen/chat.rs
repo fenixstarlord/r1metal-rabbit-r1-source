@@ -8,22 +8,23 @@ use crate::domain::chat::MAX_TEXT_CHARS;
 use crate::domain::chat::state::{Chore, Lapse, Milestone, Report};
 use crate::domain::chat::tools::{Act, Asked, Destination, Readout};
 use crate::domain::chat::transcript::{Entry, EntryKind};
-use crate::domain::gallery::Kind;
+use crate::domain::gallery::{Kind, PhotoRequest, PhotoSource};
 use crate::domain::memos::Request;
 use crate::domain::paper::markdown::{self, Blocks};
 use crate::domain::paper::rows::{self, Row};
 use crate::domain::scene::MUTED;
-use crate::domain::settings::BRIGHTNESS_SCALE;
+use crate::domain::settings::{BRIGHTNESS_SCALE, Tool};
 use crate::domain::shelf::Shelf;
 use crate::domain::signal::robot::Question;
 use crate::domain::uses::Use;
 use crate::domain::voice::{Bid, Phase};
 use crate::gfx::motion::Edge;
+use crate::gfx::{Picture, Rect};
 use crate::hw::sound::volume;
 use crate::ui::keys::{Keyboard, raise, ready, take_typed};
 use crate::ui::robot::Reaction;
 use crate::ui::textroom::TextRoom;
-use crate::ui::textroom::talk::{Line, LineKind, to_speaker};
+use crate::ui::textroom::talk::{Clip, Line, LineKind, TalkStyle, to_speaker};
 use crate::ui::view::rail::Stand;
 use crate::ui::words::{HOLD_TO_TALK, VOICE};
 use crate::ui::{HOLD_TO_TALK_NS, Ui};
@@ -33,8 +34,6 @@ use alloc::vec::Vec;
 const NAMELESS: &str = "ROBOT";
 const HOLD_THE_BUTTON: &str = "HOLD THE BUTTON TO TALK";
 const SEARCHED: &str = "searched online";
-const SHOWN: &str = "photo shown";
-const ATTACHED: &str = "photo attached";
 
 /// What the interface does with a readout the model asked for.
 #[derive(Clone, PartialEq, Eq, Debug)]
@@ -70,6 +69,11 @@ pub(crate) struct Chat {
     // Where the rail stood as a hold or a photo for the robot opened the conversation, which going back returns it to.
     rail_from: Option<Stand>,
     has_photo: bool,
+    // The photo waiting for the next message, the photo shown large and its request to the gallery.
+    waiting: Option<Shot>,
+    photo_path: Option<String>,
+    photo_request: Option<PhotoRequest>,
+    photo_key: u64,
 }
 
 impl Chat {
@@ -97,6 +101,10 @@ impl Chat {
             opened_from: None,
             rail_from: None,
             has_photo: false,
+            waiting: None,
+            photo_path: None,
+            photo_request: None,
+            photo_key: 0,
         }
     }
 }
@@ -104,6 +112,23 @@ impl Chat {
 impl Ui {
     pub(crate) fn does_chat_show(&self) -> bool {
         self.screen == Some(Screen::Chat)
+    }
+
+    /// True while the conversation's bar shows the camera icon, for a photo for the robot.
+    pub(in crate::ui) fn does_camera_icon_show(&self) -> bool {
+        self.does_chat_show() && self.settings.tools.is_on(Tool::Camera) && self.keys_up().is_none()
+    }
+
+    pub(in crate::ui) fn is_on_camera_icon(&self, (start, at): ((i32, i32), (i32, i32))) -> bool {
+        self.camera_icon_area().is_some_and(|area| area.contains(start.0, start.1) && area.contains(at.0, at.1))
+    }
+
+    // Opens the photo viewfinder over the conversation, as leaving it alone lets go of what it holds.
+    pub(super) fn open_chat_camera(&mut self) {
+        self.leave_screen();
+        self.depart(FORWARD);
+        self.open_finder(Kind::Photo);
+        self.finder.is_opened_from_chat = true;
     }
 
     /// The bids the conversation's screen made since this was last taken.
@@ -279,6 +304,22 @@ impl Ui {
         if core::mem::replace(&mut self.chat.has_photo, has_photo) == has_photo {
             return false;
         }
+        if !has_photo {
+            self.chat.waiting = None;
+        }
+        let previous = self.chat.height;
+        self.lay_chat_live();
+        self.note_chat_growth(previous);
+        self.does_chat_show()
+    }
+
+    /// Has a photo taken for the robot wait for the next message; true if the screen changed.
+    #[must_use]
+    pub fn attach_chat_photo(&mut self, shot: Shot) -> bool {
+        self.chat.waiting = Some(shot);
+        if core::mem::replace(&mut self.chat.has_photo, true) {
+            return false;
+        }
         let previous = self.chat.height;
         self.lay_chat_live();
         self.note_chat_growth(previous);
@@ -421,7 +462,10 @@ impl Ui {
                 }
             }
             EntryKind::Searches => talk.push(lines, top, LineKind::Aside, Row::plain(String::from(SEARCHED), true)),
-            EntryKind::Shown => talk.push(lines, top, LineKind::Aside, Row::plain(String::from(SHOWN), true)),
+            EntryKind::Shown => {
+                let file = entry.photo.clone();
+                talk.push_clip(lines, top, Clip { file, waits: false });
+            }
             EntryKind::Sources => {}
         }
     }
@@ -469,7 +513,7 @@ impl Ui {
         let talk = self.talk_form();
         if self.chat.has_photo {
             talk.push(&mut lines, &mut top, LineKind::Robot, Row::gap());
-            talk.push(&mut lines, &mut top, LineKind::Aside, Row::plain(String::from(ATTACHED), true));
+            talk.push_clip(&mut lines, &mut top, Clip { file: None, waits: true });
         }
         let is_heard = live.as_ref().is_some_and(|entry| has_words(&entry.text));
         if let Some(entry) = live.as_ref().filter(|_| is_heard) {
@@ -628,10 +672,107 @@ impl Ui {
         let is_awaited =
             self.screen == Some(Screen::Finder(Kind::Photo)) && core::mem::take(&mut self.finder.is_looking);
         if is_awaited {
-            self.open_chat_over(now_ns);
+            if core::mem::take(&mut self.finder.is_opened_from_chat) {
+                self.depart(BACKWARD);
+                self.screen = Some(Screen::Chat);
+            } else {
+                self.open_chat_over(now_ns);
+            }
+            let _ = self.attach_chat_photo(shot.clone());
             self.chat.bids.push(Bid::Job(Chore::Show(shot)));
         }
         is_awaited
+    }
+
+    fn clip_area(&self, line: &Line) -> Rect {
+        let room = self.chat_rest_room();
+        let talk = self.talk_form();
+        let left = match talk.style {
+            TalkStyle::Cards => room.x + self.ruler.gap,
+            TalkStyle::Named => room.x + talk.speaker_width(LineKind::Clip, &self.chat.speaker),
+            TalkStyle::Log | TalkStyle::Sides => room.x,
+        };
+        let side = self.ruler.small();
+        let top = self.ruler.bar() + line.top - self.chat_offset();
+        Rect::new(left, top, side, side)
+    }
+
+    pub(super) fn clip_at(&self, (start, at): ((i32, i32), (i32, i32))) -> Option<Clip> {
+        if !self.does_chat_show() {
+            return None;
+        }
+        let room = self.chat_visible_room();
+        self.chat
+            .lines
+            .iter()
+            .filter_map(|line| line.clip.as_ref().map(|clip| (line, clip)))
+            .find(|(line, _)| {
+                let area = self.clip_area(line);
+                area.contains(start.0, start.1) && area.contains(at.0, at.1) && area.clip(room).is_some()
+            })
+            .map(|(_, clip)| clip.clone())
+    }
+
+    // Opens the photo a paper clip stands for large, in the rolls' view; false where it has none.
+    pub(super) fn open_chat_photo(&mut self, clip: &Clip) -> bool {
+        let (source, path) = if clip.waits {
+            let Some(shot) = &self.chat.waiting else {
+                return false;
+            };
+            (PhotoSource::Waiting(shot.jpeg.clone()), None)
+        } else {
+            let Some(path) = clip.file.as_ref() else {
+                return false;
+            };
+            let Some((directory, name)) = path.rsplit_once('/') else {
+                return false;
+            };
+            (PhotoSource::Kept { directory: directory.into(), name: name.into() }, Some(path.clone()))
+        };
+        self.chat.photo_path = path;
+        self.chat.photo_key = self.chat.photo_key.wrapping_add(1);
+        let key = self.chat.photo_key;
+        self.chat.photo_request = Some(PhotoRequest { key, source, room: self.roll_room() });
+        self.rolls.picture = Picture::default();
+        self.rolls.is_current = false;
+        self.rolls.carousel.clear();
+        self.rolls.id = self.ids.next();
+        self.note = None;
+        self.depart(FORWARD);
+        self.screen = Some(Screen::Shown);
+        true
+    }
+
+    /// True while the photo shown large stands over the conversation.
+    pub fn is_photo_shown(&self) -> bool {
+        self.screen == Some(Screen::Shown)
+    }
+
+    /// Takes the photo the gallery is to show, where one was opened.
+    pub fn take_photo_request(&mut self) -> Option<PhotoRequest> {
+        self.chat.photo_request.take()
+    }
+
+    /// Swaps in the gallery's picture of the photo shown large.
+    pub fn take_shown_picture(&mut self, picture: &mut Picture) {
+        core::mem::swap(&mut self.rolls.picture, picture);
+        self.rolls.id = self.ids.next();
+        self.rolls.is_current = true;
+        self.rolls.shown = Some((0, self.chat.photo_path.clone().unwrap_or_default()));
+        let (width, height) = (self.rolls.picture.width, self.rolls.picture.height());
+        self.rolls.carousel.show(if self.quarters() % 2 == 1 { width } else { height } as f32);
+    }
+
+    pub(crate) fn leave_shown(&mut self) {
+        if self.screen != Some(Screen::Shown) {
+            return;
+        }
+        self.chat.photo_request = None;
+        self.chat.photo_path = None;
+        self.rolls.picture = Picture::default();
+        self.rolls.is_current = false;
+        self.rolls.shown = None;
+        self.rolls.carousel.clear();
     }
 
     // The press that turns the screen on, out of a sleep where `has_slept`, else out of the dark: it clicks nothing, and held as long as a hold to talk takes it talks, out of a sleep to the robot from the screen that woke, out of the dark as a hold on the screen that shows does.
@@ -695,21 +836,39 @@ impl Ui {
     }
 
     pub(super) fn press_chat(&mut self, now_ns: u64) {
+        self.hold_start = Some(now_ns);
         if self.chat.is_muted {
-            self.hold_start = Some(now_ns);
             return;
         }
         self.chat.voice.is_talking = true;
         self.chat.bids.push(Bid::Listen);
     }
 
-    pub(super) fn release_chat(&mut self) {
-        if core::mem::take(&mut self.chat.voice.is_talking) {
+    pub(super) fn release_chat(&mut self, now_ns: u64) {
+        let hold_ns = self.hold_start.take().map(|start_ns| now_ns.saturating_sub(start_ns));
+        if self.chat.voice.is_talking {
+            if hold_ns.is_some_and(|hold_ns| hold_ns < HOLD_TO_TALK_NS) {
+                self.defer_click(Screen::Chat, now_ns);
+                return;
+            }
+            self.chat.voice.is_talking = false;
             self.chat.bids.push(Bid::Send);
             return;
         }
-        if self.chat.is_muted && self.hold_start.take().is_some() && self.chat.keys.ask_done() {
+        if self.chat.is_muted && hold_ns.is_some() && self.chat.keys.ask_done() {
             self.send_chat();
+        }
+    }
+
+    pub(super) fn click_chat_after_wait(&mut self) {
+        if core::mem::take(&mut self.chat.voice.is_talking) {
+            self.chat.bids.push(Bid::Send);
+        }
+    }
+
+    pub(super) fn drop_chat_recording(&mut self) {
+        if core::mem::take(&mut self.chat.voice.is_talking) {
+            self.chat.bids.push(Bid::Drop);
         }
     }
 
@@ -778,5 +937,196 @@ impl Ui {
             caption: if self.chat.voice.phase == Phase::Idle { &self.chat.name } else { word },
             hint: HOLD_THE_BUTTON,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::base::pixel::PixelFormat;
+    use crate::base::time::Moment;
+    use crate::domain::camera::Shot;
+    use crate::domain::settings::{Setting, Value};
+    use crate::input::Event;
+    use crate::ui::HOLD_TO_TALK_NS;
+    use crate::ui::screen::input::DOUBLE_CLICK_NS;
+    use alloc::vec;
+
+    fn fresh_ui() -> Ui {
+        let mut ui = Ui::new(480, 640, PixelFormat::XRGB8888, Vec::new());
+        ui.open_chat();
+        let _ = ui.take_chat_bids();
+        ui
+    }
+
+    fn touch_clip(ui: &mut Ui, area: Rect) {
+        let (x, y) = area.middle();
+        assert!(ui.handle(Event::TouchAt { x, y }, 0).is_none());
+        assert!(ui.handle(Event::TouchUp, 0).is_none());
+    }
+
+    fn shown_entry(photo: Option<&str>) -> Entry {
+        Entry::shown(&Moment::from_seconds(1_792_159_320), photo.map(String::from))
+    }
+
+    #[test]
+    fn paper_clip_shows_for_waiting_and_sent_photo() {
+        let mut ui = fresh_ui();
+        let _ = ui.set_chat_day("20261016", vec![shown_entry(Some("chat/photos/20261016/140200.jpg"))]);
+        let _ = ui.attach_chat_photo(Shot { jpeg: vec![1, 2, 3] });
+        let clips: Vec<&Clip> = ui.chat.lines.iter().filter_map(|line| line.clip.as_ref()).collect();
+        assert_eq!(clips.len(), 2, "a shown photo and the one waiting each stand as a paper clip");
+        assert!(clips.iter().any(|clip| clip.waits), "the waiting one");
+        assert!(
+            clips.iter().any(|clip| clip.file.as_deref() == Some("chat/photos/20261016/140200.jpg")),
+            "the sent one names its kept file"
+        );
+    }
+
+    #[test]
+    fn touch_on_clip_opens_the_waiting_photo() {
+        let mut ui = fresh_ui();
+        let shot = Shot { jpeg: vec![1, 2, 3] };
+        let _ = ui.attach_chat_photo(shot.clone());
+        let line = ui.chat.lines.iter().find(|line| line.clip.as_ref().is_some_and(|clip| clip.waits));
+        let area = ui.clip_area(line.expect("the waiting photo's clip"));
+        touch_clip(&mut ui, area);
+        assert_eq!(ui.screen, Some(Screen::Shown), "the photo opens large");
+        assert_eq!(
+            ui.take_photo_request().map(|request| request.source),
+            Some(PhotoSource::Waiting(shot.jpeg)),
+            "from the photo that waits in memory"
+        );
+        ui.go_back(0);
+        assert_eq!(ui.screen, Some(Screen::Chat), "going back returns to the conversation");
+    }
+
+    #[test]
+    fn touch_on_clip_opens_the_sent_photo_file() {
+        let mut ui = fresh_ui();
+        let entry = shown_entry(Some("chat/photos/20261016/140200.jpg"));
+        let _ = ui.set_chat_day("20261016", vec![entry]);
+        let line = ui.chat.lines.iter().find(|line| line.clip.is_some());
+        let area = ui.clip_area(line.expect("the sent photo's clip"));
+        touch_clip(&mut ui, area);
+        assert_eq!(ui.screen, Some(Screen::Shown));
+        assert_eq!(
+            ui.take_photo_request().map(|request| request.source),
+            Some(PhotoSource::Kept {
+                directory: String::from("chat/photos/20261016"),
+                name: String::from("140200.jpg"),
+            })
+        );
+        ui.go_back(0);
+        assert_eq!(ui.screen, Some(Screen::Chat));
+    }
+
+    #[test]
+    fn touch_on_clip_without_a_file_does_nothing() {
+        let mut ui = fresh_ui();
+        let _ = ui.set_chat_day("20261016", vec![shown_entry(None)]);
+        let line = ui.chat.lines.iter().find(|line| line.clip.is_some());
+        let area = ui.clip_area(line.expect("a day of before still shows its clip"));
+        touch_clip(&mut ui, area);
+        assert_eq!(ui.screen, Some(Screen::Chat), "a paper clip that names no file opens nothing");
+        assert!(ui.take_photo_request().is_none());
+    }
+
+    fn touch_camera_icon(ui: &mut Ui) {
+        let (x, y) = ui.camera_icon_area().expect("the conversation's camera icon").middle();
+        assert!(ui.handle(Event::TouchAt { x, y }, 0).is_none());
+        assert!(ui.handle(Event::TouchUp, 0).is_none());
+    }
+
+    #[test]
+    fn camera_icon_shows_with_the_tool_and_keys_down() {
+        let mut ui = fresh_ui();
+        assert!(ui.does_camera_icon_show(), "the camera tool is on and the keys are down");
+        assert!(ui.camera_icon_area().is_some());
+        let settings = ui.settings().with_value(Setting::Tool(Tool::Camera), Value::Switch(false));
+        let _ = ui.set_settings(settings);
+        assert!(!ui.does_camera_icon_show(), "the camera tool off hides it");
+        assert!(ui.camera_icon_area().is_none());
+        let settings = ui.settings().with_value(Setting::Tool(Tool::Camera), Value::Switch(true));
+        let _ = ui.set_settings(settings);
+        assert!(ui.does_camera_icon_show());
+        ui.toggle_mute(0);
+        assert!(!ui.does_camera_icon_show(), "the keyboard up hides it");
+        assert!(ui.camera_icon_area().is_none());
+    }
+
+    #[test]
+    fn touch_on_camera_icon_opens_the_photo_viewfinder() {
+        let mut ui = fresh_ui();
+        touch_camera_icon(&mut ui);
+        assert_eq!(ui.screen, Some(Screen::Finder(Kind::Photo)), "the photo viewfinder opens over the conversation");
+        assert!(ui.finder.is_opened_from_chat, "it returns to the conversation it left");
+        assert!(!ui.finder.is_looking, "no photo is taken until the robot is touched");
+    }
+
+    #[test]
+    fn photo_taken_returns_to_the_conversation_it_left() {
+        let mut ui = fresh_ui();
+        touch_camera_icon(&mut ui);
+        assert_eq!(ui.shoot_for_robot(0), Action::Look, "a touch on the robot takes the photo for it");
+        assert!(ui.take_shot(Shot { jpeg: vec![1, 2, 3] }, 0));
+        assert_eq!(ui.screen, Some(Screen::Chat));
+        assert_eq!(ui.chat.opened_from, None, "the conversation is the one it left, not another over the viewfinder");
+        assert!(!ui.finder.is_opened_from_chat);
+        assert!(
+            ui.take_chat_bids().iter().any(|bid| matches!(bid, Bid::Job(Chore::Show(_)))),
+            "the photo goes to the conversation as attached"
+        );
+        ui.go_back(0);
+        assert_eq!(ui.screen, None, "going back still goes where it went before the icon was touched");
+    }
+
+    #[test]
+    fn back_from_viewfinder_returns_to_the_conversation() {
+        let mut ui = fresh_ui();
+        ui.chat.opened_from = Some(Screen::Memo);
+        touch_camera_icon(&mut ui);
+        ui.go_back(0);
+        assert_eq!(ui.screen, Some(Screen::Chat));
+        assert_eq!(ui.chat.opened_from, Some(Screen::Memo), "the conversation keeps what it opened over");
+        assert!(!ui.finder.is_opened_from_chat);
+    }
+
+    fn press(ui: &mut Ui, at: u64) {
+        ui.handle(Event::PttDown, at);
+        let _ = ui.take_chat_bids();
+    }
+
+    #[test]
+    fn short_press_waits_before_sending() {
+        let mut ui = fresh_ui();
+        press(&mut ui, 0);
+        ui.handle(Event::PttUp, 10 * 1_000_000);
+        assert!(ui.take_chat_bids().is_empty(), "the short recording waits");
+        assert!(ui.tick(10 * 1_000_000).is_none());
+        assert!(ui.take_chat_bids().is_empty(), "it does not send before the wait is over");
+        assert!(ui.tick(10 * 1_000_000 + DOUBLE_CLICK_NS).is_none());
+        assert!(matches!(ui.take_chat_bids().as_slice(), [Bid::Send]), "it sends once the wait is over");
+    }
+
+    #[test]
+    fn double_click_drops_both_and_sends_nothing() {
+        let mut ui = fresh_ui();
+        press(&mut ui, 0);
+        ui.handle(Event::PttUp, 10 * 1_000_000);
+        ui.handle(Event::PttDown, 100 * 1_000_000);
+        ui.handle(Event::PttUp, 120 * 1_000_000);
+        assert!(ui.is_dark(), "a double click darkens the conversation");
+        assert!(matches!(ui.take_chat_bids().as_slice(), [Bid::Drop]), "both short recordings are dropped");
+        assert!(ui.tick(10 * 1_000_000 + DOUBLE_CLICK_NS).is_none());
+        assert!(ui.take_chat_bids().is_empty(), "nothing is sent after the wait");
+    }
+
+    #[test]
+    fn hold_sends_at_once() {
+        let mut ui = fresh_ui();
+        press(&mut ui, 0);
+        ui.handle(Event::PttUp, HOLD_TO_TALK_NS);
+        assert!(matches!(ui.take_chat_bids().as_slice(), [Bid::Send]), "a hold sends at once");
     }
 }

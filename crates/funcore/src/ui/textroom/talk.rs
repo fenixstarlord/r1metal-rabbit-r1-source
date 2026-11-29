@@ -13,6 +13,7 @@ const SPEAKER_MARK: &str = "\u{203A} ";
 const YOU: &str = "you\u{203A} ";
 const DAY_RULE: &str = "\u{2500}\u{2500}";
 const TRANSLATION_MARK: &str = "\u{203A}";
+pub(in crate::ui) const ATTACH_ICON: &str = icon!("attach_file");
 // The share of the room's width a card takes at most.
 const CARD_SHARE: (i32, i32) = (5, 6);
 
@@ -34,6 +35,14 @@ pub(in crate::ui) enum LineKind {
     Meter,
     Cursor,
     Picture,
+    Clip,
+}
+
+// A paper clip that opens a photo: the one waiting for the next message, or a shown one of its kept file.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub(in crate::ui) struct Clip {
+    pub(in crate::ui) file: Option<String>,
+    pub(in crate::ui) waits: bool,
 }
 
 #[derive(Clone, PartialEq, Eq, Debug)]
@@ -44,6 +53,7 @@ pub(in crate::ui) struct Line {
     is_opening: bool,
     // The file of the photo a line stands for, and how tall it stands.
     picture: Option<(String, i32)>,
+    pub(in crate::ui) clip: Option<Clip>,
 }
 
 pub(in crate::ui) fn to_speaker(name: &str) -> String {
@@ -98,8 +108,16 @@ impl TalkForm<'_> {
     pub(in crate::ui) fn push(&self, lines: &mut Vec<Line>, top: &mut i32, kind: LineKind, row: Row) {
         let height = self.row_height(&row);
         let is_opening = row.kind != Kind::Gap && lines.last().is_none_or(|last| last.row.kind == Kind::Gap);
-        lines.push(Line { kind, row, top: *top, is_opening, picture: None });
+        lines.push(Line { kind, row, top: *top, is_opening, picture: None, clip: None });
         *top += height;
+    }
+
+    // Adds the paper clip of a photo.
+    pub(in crate::ui) fn push_clip(&self, lines: &mut Vec<Line>, top: &mut i32, clip: Clip) {
+        self.push(lines, top, LineKind::Clip, Row::plain(String::new(), true));
+        if let Some(line) = lines.last_mut() {
+            line.clip = Some(clip);
+        }
     }
 
     // Adds a photo standing whole under the lines there are, by its file and how tall it stands, with a gap over it; `word` stands in its place until its picture is there.
@@ -117,6 +135,7 @@ impl TalkForm<'_> {
             top: *top,
             is_opening: false,
             picture: Some((file.into(), height)),
+            clip: None,
         };
         lines.push(line);
         *top += height;
@@ -201,11 +220,17 @@ impl TalkForm<'_> {
                 (TalkStyle::Sides | TalkStyle::Cards, LineKind::Day) => room.x + (room.w - row_width) / 2,
                 (TalkStyle::Sides, LineKind::You | LineKind::Note) => room.right() - row_width,
                 (TalkStyle::Cards, LineKind::You | LineKind::Note) => room.right() - row_width - pad,
-                (TalkStyle::Cards, LineKind::Robot | LineKind::Aside) => room.x + pad,
+                (TalkStyle::Cards, LineKind::Robot | LineKind::Aside | LineKind::Clip) => room.x + pad,
                 (TalkStyle::Named, LineKind::Day) => room.x + (DAY_RULE.chars().count() as i32 + 1) * cell,
                 (TalkStyle::Named, kind) => room.x + self.speaker_width(kind, speaker),
                 _ => room.x,
             };
+            if line.clip.is_some() {
+                let side = self.kit.ruler.small();
+                let top = y + (self.line_height(line) - side) / 2;
+                self.kit.paint_icon(surface, ATTACH_ICON, (left, top), side, (roles.content_dim, roles.background));
+                continue;
+            }
             let is_speech = matches!(line.kind, LineKind::You | LineKind::Robot | LineKind::Cursor);
             if style == TalkStyle::Named && line.is_opening && is_speech {
                 let colour = if line.kind == LineKind::Robot { roles.content } else { roles.content_dim };
@@ -219,7 +244,9 @@ impl TalkForm<'_> {
                 paint_row(surface, kit, &line.row, (left, y, room.right()), |span| match line.kind {
                     LineKind::Day => roles.text_dim,
                     LineKind::You if style == TalkStyle::Cards => roles.content,
-                    LineKind::You | LineKind::Aside | LineKind::Note | LineKind::Cursor => roles.content_dim,
+                    LineKind::You | LineKind::Aside | LineKind::Note | LineKind::Cursor | LineKind::Clip => {
+                        roles.content_dim
+                    }
                     LineKind::Robot if line.row.is_marked(span) => roles.mark,
                     LineKind::Robot | LineKind::Meter | LineKind::Picture => roles.content,
                 });

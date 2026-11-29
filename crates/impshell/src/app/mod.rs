@@ -230,6 +230,7 @@ struct App {
     settings: Latch<Settings>,
     scene_words: Latch<(&'static str, &'static str)>,
     is_pacing: Latch<bool>,
+    is_photo_shown: Latch<bool>,
 }
 
 pub fn run() -> ! {

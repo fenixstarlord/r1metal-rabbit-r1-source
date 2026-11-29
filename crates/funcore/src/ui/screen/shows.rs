@@ -10,6 +10,7 @@ impl Ui {
     pub(in crate::ui) fn quarters(&self) -> u8 {
         match self.screen {
             Some(Screen::Grid(kind) | Screen::Roll(kind)) => gallery::quarters(kind, self.pose),
+            Some(Screen::Shown) => 0,
             Some(Screen::Key | Screen::Safe | Screen::Ring | Screen::Incoming) => 0,
             _ => self.pose.quarters(),
         }
@@ -55,6 +56,7 @@ impl Ui {
             Screen::Finder(kind) => Scene::Finder(kind),
             Screen::Grid(kind) => Scene::Grid(kind),
             Screen::Roll(kind) => Scene::Roll(kind),
+            Screen::Shown => Scene::Roll(Kind::Photo),
             Screen::Brightness => Scene::Brightness,
             Screen::Volume => Scene::Volume,
             Screen::Themes => Scene::Themes,
@@ -137,6 +139,7 @@ impl Ui {
             Screen::Call => self.view_call(word, now_ns),
             Screen::Incoming => self.view_incoming(),
             Screen::Grid(kind) | Screen::Roll(kind) => self.view_gallery(kind, word),
+            Screen::Shown => self.view_photo(word),
             Screen::Brightness => self.view_brightness(word),
             Screen::Volume => self.view_volume(word),
             Screen::Themes => self.view_themes(word),

@@ -53,11 +53,12 @@ pub const NEWS: &str = "news";
 pub const CHAT: &str = "chat";
 pub const CHAT_TALK: &str = "chat/talk";
 pub const CHAT_DAYS: &str = "chat/days";
+pub const CHAT_PHOTOS: &str = "chat/photos";
 pub const CHAT_PRIVATE: &str = ".r1metal/chat";
 /// The directory of what the interface keeps: the settings, the stamp of the flash they took, the bell and the rundowns.
 pub const INTERFACE: &str = ".r1metal/interface";
 /// The directories made on every mount of the partition.
-pub const DIRECTORIES: [&str; 8] = [PICTURES, VIDEOS, NOTES, TALKS, NEWS, CHAT, CHAT_TALK, CHAT_DAYS];
+pub const DIRECTORIES: [&str; 9] = [PICTURES, VIDEOS, NOTES, TALKS, NEWS, CHAT, CHAT_TALK, CHAT_DAYS, CHAT_PHOTOS];
 pub const PICTURE_EXTENSION: &str = "jpg";
 pub const VIDEO_EXTENSION: &str = "mp4";
 /// The error text of a file reached with no partition mounted.

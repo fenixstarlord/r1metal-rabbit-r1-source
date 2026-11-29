@@ -29,7 +29,7 @@ pub(super) const LOOK: Look = Look {
         primary: Primary::Hidden,
         forms: Forms { figure: ROW, action: ROW, entry: ROW, plain: ROW },
     },
-    bar: BarStyle { text: BarText::Plain, has_figure: true, has_selection: false, has_pager: false },
+    bar: BarStyle { text: BarText::Plain, has_figure: true, has_selection: false, has_pager: false, has_camera: true },
     is_one_size: false,
     has_status: false,
     room: RoomStyle { talk: TalkStyle::Log, is_at_foot: false, has_disc: false, has_head: false },

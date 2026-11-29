@@ -1,6 +1,7 @@
 use super::field::{add_ticking_key, draw_field, draw_field_within};
-use super::kit::{Canvas, Kit, draw_plate, draw_rule};
-use super::ruler::RULE;
+use super::kit::{Canvas, IconPlace, Kit, draw_plate, draw_rule, find_glyph};
+use super::ruler::{RULE, Ruler};
+use crate::base::math::round;
 use crate::base::pixel::Color;
 use crate::gfx::key::Key;
 use crate::gfx::pen::Pen;
@@ -23,6 +24,7 @@ pub(super) struct BarStyle {
     pub(super) has_figure: bool,
     pub(super) has_selection: bool,
     pub(super) has_pager: bool,
+    pub(super) has_camera: bool,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -114,6 +116,28 @@ pub(super) struct Bar<'a> {
     pub(super) text: &'a str,
     pub(super) typing: Option<&'a str>,
     pub(super) room: i32,
+    pub(super) camera: Option<&'a str>,
+}
+
+// The square a finger may land in on the camera icon, the icon's box and a gap about it.
+pub(super) fn camera_area(ruler: &Ruler) -> Rect {
+    let side = round(ruler.band) + 2 * ruler.gap;
+    Rect::new(ruler.under_bar().x, (ruler.bar() - side) / 2, side, side)
+}
+
+// The same square beside the robot's caption, where the conversation has no bar.
+pub(super) fn camera_caption_area(ruler: &Ruler, top: i32) -> Rect {
+    let side = round(ruler.band) + 2 * ruler.gap;
+    Rect::new(ruler.under_bar().x, top + (ruler.small() - side) / 2, side, side)
+}
+
+pub(super) fn draw_camera(pen: &mut Pen<'_, '_>, kit: &Kit<'_>, icon: &str, area: Rect) {
+    let Some(glyph) = find_glyph(kit.glyphs, icon) else {
+        return;
+    };
+    let (ruler, roles) = (kit.ruler, kit.roles);
+    let place = IconPlace { left: (area.x + ruler.gap) as f32, top: (area.y + ruler.gap) as f32, side: ruler.band };
+    kit.draw_icon(pen, glyph, place, (roles.text, roles.background));
 }
 
 impl Bar<'_> {
@@ -121,15 +145,22 @@ impl Bar<'_> {
         &self,
         pen: &mut Pen<'_, '_>,
         kit: &Kit<'_>,
-        style: BarText,
+        style: BarStyle,
         word: &BarWord<P>,
         place: WordPlace<P>,
     ) {
-        let (ruler, roles, room) = (kit.ruler, kit.roles, self.room);
-        let (left, top) = (ruler.under_bar().x, ruler.bar_top());
+        let (ruler, roles) = (kit.ruler, kit.roles);
+        let (mut left, top) = (ruler.under_bar().x, ruler.bar_top());
+        let mut room = self.room;
+        if let Some(icon) = self.camera.filter(|_| style.has_camera) {
+            let area = camera_area(ruler);
+            draw_camera(pen, kit, icon, area);
+            left = area.right() + ruler.gap;
+            room = (room - (left - ruler.under_bar().x)).max(0);
+        }
         let at = (left, top + ruler.large());
         pen.text(None, &ruler.heading, (left, top), self.name, roles.text, 1);
-        match (style, self.typing) {
+        match (style.text, self.typing) {
             (BarText::Trail, _) => {
                 draw_field(kit, pen, &ruler.body, at, self.text, room, roles.text_dim);
                 draw_rule(pen, kit, ruler.bar() - RULE);
