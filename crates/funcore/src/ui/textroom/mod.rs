@@ -16,7 +16,7 @@ use core::ops::Range;
 use talk::TalkStyle;
 
 const MIC: &str = icon!("mic");
-pub(super) const ICONS: [&str; 2] = [MIC, talk::ATTACH_ICON];
+pub(super) const ICONS: [&str; 3] = [MIC, talk::ATTACH_ICON, talk::UNCLIP_ICON];
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(super) struct RoomStyle {

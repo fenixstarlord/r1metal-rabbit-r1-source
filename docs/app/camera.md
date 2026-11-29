@@ -7,7 +7,7 @@ The viewfinders, the pixel cam and the two rolls. The camera pipeline is in [Cam
 | | Photo | Video |
 |---|---|---|
 | Wheel | down selects the front camera, up the rear | the same, except while recording |
-| Button | takes a photo; on the review of the photo just taken, back to the viewfinder | starts or stops a recording |
+| Button | takes a photo; on the review of the photo just taken, back to the viewfinder; in the viewfinder the conversation opened, a photo for the robot, as a touch on the robot takes ([Chat](chat.md#photos)) | starts or stops a recording |
 | Touch on the robot | with the camera tool on, takes a photo for the robot alone, saved nowhere, the viewfinder stopped on the frame it showed until the conversation opens with the photo as it comes ([Chat](chat.md#photos)) | nothing |
 | Sensor mode | 1632x1224 at 60 fps; 3264x2448 for the photo | 1280x720 at 60 fps |
 | Picture | the middle square, 480x480, under the bar | the whole frame upright, 305x543, between dark bars, in every theme, Terminal's status line's place included, as no status line shows over a viewfinder; a red disc and the elapsed time while recording |

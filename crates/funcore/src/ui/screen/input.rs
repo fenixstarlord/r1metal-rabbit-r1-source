@@ -1,5 +1,6 @@
 use super::Screen;
 use super::action::Action;
+use super::seat::Beckon;
 use super::voice::RequestList;
 use crate::domain::gallery::{Kind, Stamp};
 use crate::input::{self, Event};
@@ -190,6 +191,10 @@ impl Ui {
     fn lift_finger(&mut self, screen: Option<Screen>, armed: Option<(usize, Stamp)>, now_ns: u64) -> Option<Action> {
         let touch = self.touch.take().filter(|touch| !touch.is_spent)?;
         let span = (touch.start, touch.at);
+        if self.is_on_unclip(span) {
+            self.unattach_chat_photo();
+            return None;
+        }
         if let Some(clip) = self.clip_at(span) {
             self.open_chat_photo(&clip);
             return None;
@@ -359,6 +364,10 @@ impl Ui {
                 // A click on the review of the photo just taken goes back to the stream, ready for the next.
                 if self.finder.review.take().is_some() {
                     return None;
+                }
+                // The viewfinder the conversation opened takes its photo for the robot, as a touch on the robot does.
+                if kind == Kind::Photo && self.finder.is_opened_from_chat {
+                    return matches!(self.robot_beckon(), Some(Beckon::Look)).then(|| self.shoot_for_robot(now_ns));
                 }
                 if kind == Kind::Photo {
                     self.react(Reaction::Flash, now_ns);

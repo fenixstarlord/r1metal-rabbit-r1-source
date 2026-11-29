@@ -14,6 +14,8 @@ const YOU: &str = "you\u{203A} ";
 const DAY_RULE: &str = "\u{2500}\u{2500}";
 const TRANSLATION_MARK: &str = "\u{203A}";
 pub(in crate::ui) const ATTACH_ICON: &str = icon!("attach_file");
+// The cross beside the paper clip of the photo that waits, which lets go of it.
+pub(in crate::ui) const UNCLIP_ICON: &str = icon!("close");
 // The share of the room's width a card takes at most.
 const CARD_SHARE: (i32, i32) = (5, 6);
 
@@ -229,6 +231,10 @@ impl TalkForm<'_> {
                 let side = self.kit.ruler.small();
                 let top = y + (self.line_height(line) - side) / 2;
                 self.kit.paint_icon(surface, ATTACH_ICON, (left, top), side, (roles.content_dim, roles.background));
+                if line.clip.as_ref().is_some_and(|clip| clip.waits) {
+                    let cross = (left + side + self.kit.ruler.gap, top);
+                    self.kit.paint_icon(surface, UNCLIP_ICON, cross, side, (roles.content_dim, roles.background));
+                }
                 continue;
             }
             let is_speech = matches!(line.kind, LineKind::You | LineKind::Robot | LineKind::Cursor);

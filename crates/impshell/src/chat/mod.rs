@@ -92,6 +92,7 @@ impl Robot {
             Chore::List(shelf) => shared.list(shelf),
             Chore::Forget(lapse) => shared.forget(&lapse),
             Chore::Show(shot) => shared.show_photo(shot),
+            Chore::Unshow => shared.drop_photo(),
         }
     }
 }

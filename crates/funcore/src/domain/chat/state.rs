@@ -70,6 +70,8 @@ pub enum Chore {
     Forget(Lapse),
     // A photo taken for the robot, which goes with the next message.
     Show(Shot),
+    // The photo that waits is let go of, its cross touched.
+    Unshow,
 }
 
 /// An event the robot reacts to.

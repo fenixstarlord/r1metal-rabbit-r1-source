@@ -192,11 +192,14 @@ sessions are listed; "Test first" item 1 stays open).
 **4. Photos**
 A photo taken for the robot goes with the next message. A camera icon in the conversation's bar opens the
 photo viewfinder over the conversation, so a photo can be taken from the chat as well as from the camera
-(owner, 2026-11-28). Check: Hermes describes a photo taken either way.
+(owner, 2026-11-28). In the viewfinder the chat opened, the button takes the photo for the robot, as a
+touch on the robot does, not one for the pixel cam (owner, 2026-11-29). Check: Hermes describes a photo
+taken either way, and a click in the chat's viewfinder takes one.
 In the conversation a photo shows as a paper-clip icon, the one waiting for the next message and every one
 sent, and a touch on it opens the photo; a photo sent is kept on the data partition beside the day's
-conversation, so it opens later too (owner, 2026-11-28). Check: a tap on a sent photo's paper clip opens it
-after a restart.
+conversation, so it opens later too (owner, 2026-11-28). A cross beside the waiting paper clip lets go of the
+photo before it is sent (owner, 2026-11-29). Check: a tap on a sent photo's paper clip opens it after a
+restart, and a tap on the cross removes a waiting photo, the next message going without it.
 A double click of the button turns the screen off, as a long task darkens it: backlight and panel off,
 everything else running, and the next press turns it on; standby's own timeout then sleeps the device as
 before. A click waits 0.3 s for a second before it acts, to be made shorter once tried (owner,

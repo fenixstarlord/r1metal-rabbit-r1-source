@@ -697,6 +697,29 @@ impl Ui {
         Rect::new(left, top, side, side)
     }
 
+    // The cross beside the paper clip of the photo that waits, a clip's side and a gap to its right.
+    fn unclip_area(&self, line: &Line) -> Rect {
+        let clip = self.clip_area(line);
+        Rect::new(clip.right() + self.ruler.gap, clip.y, clip.w, clip.h)
+    }
+
+    pub(super) fn is_on_unclip(&self, (start, at): ((i32, i32), (i32, i32))) -> bool {
+        if !self.does_chat_show() {
+            return false;
+        }
+        let room = self.chat_visible_room();
+        self.chat.lines.iter().filter(|line| line.clip.as_ref().is_some_and(|clip| clip.waits)).any(|line| {
+            let area = self.unclip_area(line);
+            area.contains(start.0, start.1) && area.contains(at.0, at.1) && area.clip(room).is_some()
+        })
+    }
+
+    // Lets go of the photo that waits for the next message, at once on the screen and then in the thread.
+    pub(super) fn unattach_chat_photo(&mut self) {
+        self.chat.bids.push(Bid::Job(Chore::Unshow));
+        let _ = self.set_chat_photo(false);
+    }
+
     pub(super) fn clip_at(&self, (start, at): ((i32, i32), (i32, i32))) -> Option<Clip> {
         if !self.does_chat_show() {
             return None;
@@ -1002,6 +1025,26 @@ mod tests {
     }
 
     #[test]
+    fn touch_on_cross_lets_go_of_the_waiting_photo() {
+        let mut ui = fresh_ui();
+        let _ = ui.set_chat_day("20261016", vec![shown_entry(Some("chat/photos/20261016/140200.jpg"))]);
+        let _ = ui.attach_chat_photo(Shot { jpeg: vec![1, 2, 3] });
+        let _ = ui.take_chat_bids();
+        let line = ui.chat.lines.iter().find(|line| line.clip.as_ref().is_some_and(|clip| clip.waits));
+        let area = ui.unclip_area(line.expect("the waiting photo's clip"));
+        touch_clip(&mut ui, area);
+        assert_eq!(ui.screen, Some(Screen::Chat), "the photo does not open");
+        assert!(!ui.chat.has_photo && ui.chat.waiting.is_none(), "it waits no more");
+        assert!(matches!(ui.take_chat_bids().as_slice(), [Bid::Job(Chore::Unshow)]), "the thread lets go of it");
+        let clips: Vec<&Clip> = ui.chat.lines.iter().filter_map(|line| line.clip.as_ref()).collect();
+        assert_eq!(clips.len(), 1, "the sent photo's paper clip stays");
+        let line = ui.chat.lines.iter().find(|line| line.clip.is_some());
+        let area = ui.unclip_area(line.expect("the sent photo's clip"));
+        touch_clip(&mut ui, area);
+        assert!(ui.take_chat_bids().is_empty(), "a sent photo has no cross");
+    }
+
+    #[test]
     fn touch_on_clip_opens_the_sent_photo_file() {
         let mut ui = fresh_ui();
         let entry = shown_entry(Some("chat/photos/20261016/140200.jpg"));
@@ -1079,6 +1122,22 @@ mod tests {
         );
         ui.go_back(0);
         assert_eq!(ui.screen, None, "going back still goes where it went before the icon was touched");
+    }
+
+    #[test]
+    fn click_in_the_viewfinder_the_chat_opened_takes_the_photo_for_the_robot() {
+        let mut ui = fresh_ui();
+        touch_camera_icon(&mut ui);
+        ui.handle(Event::PttDown, 0);
+        ui.handle(Event::PttUp, 10 * 1_000_000);
+        assert_eq!(ui.tick(10 * 1_000_000 + DOUBLE_CLICK_NS), Some(Action::Look), "the click takes it for the robot");
+        assert!(ui.finder.review.is_none(), "no review of a photo for the pixel cam");
+        ui.handle(Event::PttDown, 400 * 1_000_000);
+        ui.handle(Event::PttUp, 410 * 1_000_000);
+        assert!(ui.tick(410 * 1_000_000 + DOUBLE_CLICK_NS).is_none(), "a second click waits for the first photo");
+        assert!(ui.take_shot(Shot { jpeg: vec![1, 2, 3] }, 0));
+        assert_eq!(ui.screen, Some(Screen::Chat));
+        assert!(ui.chat.has_photo, "it waits for the next message");
     }
 
     #[test]
