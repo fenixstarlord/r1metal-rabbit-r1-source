@@ -176,8 +176,7 @@ fn journal_round_trip() {
 fn notes_round_trip() {
     let speech = "One sentence said aloud. Another one said after it.";
     let words = text("notes/words.md");
-    assert_eq!(sheet::to_words_file(STEM, 75, speech), words);
-    assert_eq!(sheet::body(&words), speech);
+    assert_eq!(sheet::body(&words), speech, "a note's transcript written before Speakr still reads");
     let turns = [
         Turn { source: "Wo ist der Bahnhof?".into(), translation: "Where is the station?".into() },
         Turn { source: "Straight ahead.".into(), translation: String::new() },

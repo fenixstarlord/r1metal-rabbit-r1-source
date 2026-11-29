@@ -15,8 +15,7 @@ use alloc::vec::Vec;
 
 /// Pieces a file's writer may fall behind: 2 s of frames at 60 a second, or 2.5 s of sound.
 pub const BACKLOG: usize = 120;
-/// The error text of a file without its samples' box.
-pub const NO_SAMPLES_BOX: &str = "a file without its samples' box";
+
 const INDEX_BOX: &[u8; 4] = b"moov";
 const BOX_HEADER: usize = 8;
 const LARGE_SIZE: u32 = 1;

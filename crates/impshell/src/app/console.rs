@@ -218,7 +218,7 @@ fn execute(
                     reply.err(service::NO_ADDRESS);
                     return;
                 }
-                Some(address) => requests.speakr = Some(SpeakrOrder::Status { address, stem }),
+                Some(address) => requests.speakr = Some(SpeakrOrder::Status { address, stem, is_console: true }),
             },
         },
         #[cfg(feature = "debug-shell")]

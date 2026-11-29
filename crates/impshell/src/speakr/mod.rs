@@ -15,7 +15,7 @@ use std::net::SocketAddrV4;
 use std::os::fd::RawFd;
 use std::sync::Arc;
 use std::thread;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 fn wait_carries(board: &Board<State>) -> bool {
     let state = board.lock();
@@ -74,14 +74,23 @@ fn status(
         .secret()
         .map_err(|e| e.to_string())?
         .ok_or_else(|| service::no_secret_line(Name::Speakr).to_string())?;
-    let text = notes.text(&folder(SummaryKind::Note, stem), &speakr::kept_file(stem)).map_err(|e| e.to_string())?;
+    let place = folder(SummaryKind::Note, stem);
+    let text = notes.text(&place, &speakr::kept_file(stem)).map_err(|e| e.to_string())?;
     let kept = text.as_deref().and_then(speakr::parse_kept).ok_or_else(|| speakr::NO_UPLOAD.to_string())?;
     let request = speakr::to_status_request(address, &token, kept.id).ok_or_else(|| service::NO_ANSWER.to_string())?;
     let hold = online.hold().map_err(|fault| fault.to_string())?;
     let mut answer = service.ask(address, &request, hold.down()).map_err(|e| e.to_string())?;
     let status = answer.status();
     let body = answer.read_body().map_err(|e| e.to_string())?;
-    speakr::read_status(status, &body)
+    let result = speakr::read_status(status, &body);
+    if let Ok(word) = &result {
+        let kept = kept.with_status(word.clone());
+        let name = speakr::kept_file(stem);
+        if let Err(e) = notes.put_into(&place, &name, speakr::to_kept_text(&kept).as_bytes()) {
+            return Err(e.to_string());
+        }
+    }
+    result
 }
 
 fn work(service: Handle, notes: Data, online: Online, board: Arc<Board<State>>) {
@@ -118,8 +127,12 @@ fn work(service: Handle, notes: Data, online: Online, board: Arc<Board<State>>) 
                 log!("{}", outcome.to_log_line());
                 Report::from_check(outcome)
             }
-            Order::Status { address, stem } => {
-                Report::from_status(status(&service, &notes, &online, &board, address, &stem))
+            Order::Status { address, stem, is_console } => {
+                let result = status(&service, &notes, &online, &board, address, &stem);
+                if let Err(reason) = &result {
+                    log!("{}", speakr::to_status_failed_line(&stem, reason));
+                }
+                Report::from_status(result, is_console)
             }
         };
         board.lock().add_report(report);
@@ -174,5 +187,21 @@ impl Check {
     /// True while a check or a status waits for the Speakr tunnel.
     pub fn wants_tunnel(&self) -> bool {
         self.board.lock().wants_tunnel()
+    }
+
+    /// Queues the status of each note due to be asked, as the shown list, the service and the clock say.
+    pub fn ask_due<'a>(
+        &self,
+        notes: impl IntoIterator<Item = (&'a str, Option<&'a speakr::Kept>)>,
+        is_shown: bool,
+        address: Option<SocketAddrV4>,
+        has_token: bool,
+        now: Duration,
+    ) {
+        let mut state = self.board.lock();
+        if state.order_statuses(notes, is_shown, address, has_token, now) {
+            drop(state);
+            self.board.notify();
+        }
     }
 }

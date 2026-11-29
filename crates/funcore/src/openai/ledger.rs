@@ -250,16 +250,11 @@ impl Ledger {
         is_counted
     }
 
-    // Adds no note, which `add_note` does.
+    // Adds sound's cost and seconds, and no note count.
     pub(super) fn add_sound(&mut self, year: u32, month: u8, seconds: u64, micros: u64) {
         self.add(year, month, Entry::work(Kind::Note), micros);
         let line = self.month_mut(year, month);
         line.seconds = line.seconds.saturating_add(seconds);
-    }
-
-    /// Adds a note whose transcript was completed and stored in that month; its cost comes with its pieces.
-    pub fn add_note(&mut self, year: u32, month: u8) {
-        self.add(year, month, Entry::one(Kind::Note), 0);
     }
 
     /// Adds a translator session held in that month, one that cost nothing being no entry; true if it was added.
@@ -317,7 +312,7 @@ mod tests {
         ledger.add_picture(2027, 1, Usage { text: 400, image: 1024, out: 1756 });
         ledger.add_sound(2026, 10, 120, 9_000);
         ledger.add_sound(2026, 10, 67, 5_025);
-        ledger.add_note(2026, 10);
+        ledger.add(2026, 10, Entry::one(Kind::Note), 0);
         ledger.add(2026, 10, Entry::summary(SummaryKind::Note), 1_200);
         ledger.add(2026, 10, Entry::one(Kind::Rundown), 15_583);
         ledger.add(2026, 10, Entry::one(Kind::Rundown), 16_009);
@@ -430,7 +425,7 @@ mod tests {
     fn sound_and_notes() {
         let mut ledger = Ledger::default();
         ledger.add_sound(2026, 10, 1200, 54_000);
-        ledger.add_note(2026, 10);
+        ledger.add(2026, 10, Entry::one(Kind::Note), 0);
         ledger.add_sound(2026, 10, 1200, 54_000);
         let october = ledger.months[0];
         assert_eq!(
@@ -438,7 +433,7 @@ mod tests {
             (Paid { count: 1, micros: 108_000 }, 2400, 108_000, 0),
             "a piece of a note whose transcript failed part way is paid for and counts no note"
         );
-        ledger.add_note(2026, 10);
+        ledger.add(2026, 10, Entry::one(Kind::Note), 0);
         assert_eq!(
             ledger.months[0].paid[Kind::Note as usize],
             Paid { count: 2, micros: 108_000 },

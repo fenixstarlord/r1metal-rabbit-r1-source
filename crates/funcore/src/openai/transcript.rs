@@ -14,7 +14,6 @@ use alloc::string::String;
 use alloc::vec::Vec;
 
 const MICROS_PER_MINUTE: u64 = 4500;
-pub(crate) const MAX_BYTES: u64 = 25_000_000;
 const MIN_SAMPLES: usize = aac::RATE as usize / 10;
 const FILE_NAME: &str = "note.m4a";
 const FILE_KIND: &str = "audio/mp4";

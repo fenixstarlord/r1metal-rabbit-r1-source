@@ -2,7 +2,7 @@ use crate::sys::invalid;
 use r1_funcore::codec::Flaw;
 use r1_funcore::codec::aac;
 use r1_funcore::codec::h264::read::Sequence;
-use r1_funcore::codec::mp4::{self, Content, IndexSeek, Movie, NO_SAMPLES_BOX, Sample, Soundtrack};
+use r1_funcore::codec::mp4::{self, IndexSeek, Movie, Sample, Soundtrack};
 use std::fs::File;
 use std::io;
 use std::os::unix::fs::FileExt;
@@ -73,12 +73,6 @@ impl SoundFile {
         Ok(track.map(|track| SoundFile { file, length, track }))
     }
 
-    pub fn read_all(&self) -> io::Result<Vec<u8>> {
-        let mut bytes = Vec::new();
-        read_part(&self.file, 0, self.length as usize, &mut bytes)?;
-        Ok(bytes)
-    }
-
     /// Reads up to the buffer's length of the file's bytes at `offset`; none at its end.
     pub fn read_at(&self, offset: u64, buffer: &mut [u8]) -> io::Result<usize> {
         let at = offset.min(self.length);
@@ -90,26 +84,14 @@ impl SoundFile {
     pub fn packet(&self, number: usize, bytes: &mut Vec<u8>) -> io::Result<()> {
         read_sample(&self.file, self.length, &self.track.packets, number, bytes)
     }
-
-    /// A sound file of `count` packets from `first`, created at `created` in Unix seconds, for a recording too long to send whole.
-    pub fn cut(&self, first: usize, count: usize, created: u64) -> io::Result<Vec<u8>> {
-        let sound = self.track.cut_from(first);
-        let ((mut writer, mut file), mut packet) = (Content::Sound(sound, created).begin(), Vec::new());
-        for number in first..first + count {
-            self.packet(number, &mut packet)?;
-            writer.add_packet(packet.len() as u32);
-            file.extend_from_slice(&packet);
-        }
-        writer.finish().append_to(&mut file).then_some(file).ok_or_else(|| invalid(NO_SAMPLES_BOX))
-    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use r1_funcore::codec::aac::{FRAME, cut_seconds, track_seconds};
+    use r1_funcore::codec::aac::FRAME;
     use r1_funcore::codec::h264::write::Stream;
-    use r1_funcore::codec::mp4::{Sound, VideoTrack};
+    use r1_funcore::codec::mp4::{Content, Sound, VideoTrack};
     use std::fs;
     use std::path::PathBuf;
 
@@ -184,41 +166,5 @@ mod tests {
             "the index names bytes the file does not have"
         );
         fs::remove_file(path).unwrap();
-    }
-
-    #[test]
-    fn cut_keeps_lead_from_first() {
-        let sound =
-            Sound { rate: 48_000, frame: FRAME as u32, channels: 1, configuration: vec![0x11, 0x88], lead: 1024 };
-        let (mut writer, mut file) = Content::Sound(sound, 1_791_500_000).begin();
-        for number in 0..100u8 {
-            let packet = vec![number; 10 + usize::from(number)];
-            writer.add_packet(packet.len() as u32);
-            file.extend_from_slice(&packet);
-        }
-        assert!(writer.finish().append_to(&mut file));
-        let (path, cut) = (scratch("sound"), scratch("piece"));
-        fs::write(&path, &file).unwrap();
-        let sound_file = SoundFile::open(File::open(&path).unwrap()).unwrap().unwrap();
-        let read = |piece: Vec<u8>| {
-            fs::write(&cut, piece).unwrap();
-            SoundFile::open(File::open(&cut).unwrap()).unwrap().unwrap()
-        };
-        let next = read(sound_file.cut(40, 30, 1_791_500_000).unwrap());
-        let mut bytes = Vec::new();
-        next.packet(0, &mut bytes).unwrap();
-        assert_eq!(
-            (next.track.packets.len(), next.track.sound.lead, bytes, track_seconds(&next.track)),
-            (30, 0, vec![40; 50], cut_seconds(&sound_file.track, 40, 30)),
-            "a later cut holds its packets from the one asked for, without the lead"
-        );
-        let first = read(sound_file.cut(0, 10, 1_791_500_000).unwrap());
-        assert_eq!(
-            (first.track.packets.len(), first.track.sound.lead, first.track.sound.rate, track_seconds(&first.track)),
-            (10, 1024, 48_000, cut_seconds(&sound_file.track, 0, 10)),
-            "the first keeps the lead"
-        );
-        fs::remove_file(path).unwrap();
-        fs::remove_file(cut).unwrap();
     }
 }

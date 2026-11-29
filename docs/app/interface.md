@@ -12,14 +12,15 @@ All themes present the same screen tree (`TREE` in `ui/screen/tree.rs`), walked 
 |---|---|
 | `CHAT`, the robot's place | no stage; opens the conversation |
 | `SESSIONS` | no stage; opens the Hermes conversation's sessions; shown while a Hermes address and key are kept |
+| `SPEAKR` | no stage; opens the recordings kept with Speakr, each by its own state |
 | `SIGNAL` | no stage; opens Signal's conversations, or the link window while the R1 is not linked |
 | `CALLS` | no stage; opens Signal's calls; shown while the R1 is linked ([Calls](#calls)) |
 | `CAMERA` | `PHOTO`, `VIDEO`, `PICTURES`, `VIDEOS` |
-| `MIC` | `AUDIO NOTE`, `TRANSLATOR` |
 | `NEWS` | no stage; opens the list of editions |
 | `WEB` | no stage; opens the browser |
 | `BELL` | no stage; opens the bell's list ([The bell](#the-bell)) |
 | `POKEDEX` | no stage; opens the Pokédex; an extra |
+| `TRANSLATOR` | no stage; opens the translations |
 | `SETTINGS` | `FEATURES`, `WIFI`, `MOBILE DATA`, `BRIGHTNESS`, `VOLUME`, `THEMES`, `COLORS`, `CLOCK`, `PASSPHRASE`, `USB DRIVE`, `COST`, `POWER`, `ABOUT`; `DEBUG` after `ABOUT` once unlocked; `ROBOT`, the robot's on/off switch, is in the tree but never shown |
 | `SETTINGS`, `FEATURES` | `ROBOT`, `SIGNAL`, `NOTES`, `NEWS`, `WEB`, `BELL`, and `POKEDEX`, an extra, each the settings of that feature ([Settings](#settings)) |
 | `SETTINGS`, `MOBILE DATA` | `MODEM` and `KEEP PIN`, two settings' lines, and `SIM PIN` between them; then `USB MODEM` and `VPN`, two settings' lines, and `TUNNEL` ([Mobile data](#mobile-data)) |
@@ -29,7 +30,7 @@ All themes present the same screen tree (`TREE` in `ui/screen/tree.rs`), walked 
 
 ## Home and the menus
 
-In the other five themes each stage of the tree is a menu, a list of lines (`ui/screen/home.rs`). Home is laid out per theme (`Look.home`, `Layout::home_grid`): a page holds as many lines as fit and the rest go to the next page; Dial rolls through all of them without pages. Deck's home has a top line (time, day, the network's mark while connected, battery) above the conversation card (the robot, its name, `HOLD TO TALK`, and as many lines of its last reply as fit) and a board of tiles, each an icon above its name. The card stands on every page with the robot on it; the pages turn under it, and a page's tiles fill the room below the card: one alone takes all of it, two or three stand one under another, more two across. Every list in Deck fills its room the same way ([Style guide](style-guide.md#8-grids-and-lists)). In Rail every level is one of two kinds. A level whose lines each open something, a screen or a level (home, `CAMERA`, `MIC`, `SETTINGS`, `FEATURES`), stands on the rail once entered: a column of icons at the left, the battery beside the network's mark over the bell, and the time, under them. A level whose lines set a value or tell (`ROBOT`, `SIGNAL`, `NOTES`, `NEWS`, `WEB`, `BELL` under `FEATURES`, `TOOLS`, `MOBILE DATA`, `USB DRIVE`) stands as lines in the pane. The pane always holds what the rail's line opens: while the rail turns, the line's icon large; once it rests, the screen (`CHAT`'s conversation, `SIGNAL`'s conversations or link window, `NEWS`, `WEB`, `BELL`'s list, `POKEDEX`, `WIFI`'s networks, `BRIGHTNESS`, `NOTES`, `PICTURES`) or the level's lines (`CAMERA`'s, `FEATURES`'), with the wheel still on the rail and nothing marked in the pane; the viewfinders open on a click alone. A click gives the wheel to the pane, and a level that stands on the rail takes the rail's place, the pane following its lines; back gives the wheel to the rail, and back on the rail puts its lines in the pane again, the level before it back on the rail. A branch in the pane's lines (`TOOLS`) opens in the pane. A hold beside the Pokédex, the browser or the bell's list in the pane records for it as the button held on it does, that screen taking the wheel (`Ui::talk_screen`); the conversation a hold or a photo for the robot opens over what shows stands the rail on `CHAT`, and back returns to what showed, the rail on the line it stood on. The robot sits in the bar, at home too ([Style guide](style-guide.md#12-themes)).
+In the other five themes each stage of the tree is a menu, a list of lines (`ui/screen/home.rs`). Home is laid out per theme (`Look.home`, `Layout::home_grid`): a page holds as many lines as fit and the rest go to the next page; Dial rolls through all of them without pages. Deck's home has a top line (time, day, the network's mark while connected, battery) above the conversation card (the robot, its name, `HOLD TO TALK`, and as many lines of its last reply as fit) and a board of tiles, each an icon above its name. The card stands on every page with the robot on it; the pages turn under it, and a page's tiles fill the room below the card: one alone takes all of it, two or three stand one under another, more two across. Every list in Deck fills its room the same way ([Style guide](style-guide.md#8-grids-and-lists)). In Rail every level is one of two kinds. A level whose lines each open something, a screen or a level (home, `CAMERA`, `SETTINGS`, `FEATURES`), stands on the rail once entered: a column of icons at the left, the battery beside the network's mark over the bell, and the time, under them. A level whose lines set a value or tell (`ROBOT`, `SIGNAL`, `NOTES`, `NEWS`, `WEB`, `BELL` under `FEATURES`, `TOOLS`, `MOBILE DATA`, `USB DRIVE`) stands as lines in the pane. The pane always holds what the rail's line opens: while the rail turns, the line's icon large; once it rests, the screen (`CHAT`'s conversation, `SIGNAL`'s conversations or link window, `NEWS`, `WEB`, `BELL`'s list, `POKEDEX`, `WIFI`'s networks, `BRIGHTNESS`, `SPEAKR`, `PICTURES`) or the level's lines (`CAMERA`'s, `FEATURES`'), with the wheel still on the rail and nothing marked in the pane; the viewfinders open on a click alone. A click gives the wheel to the pane, and a level that stands on the rail takes the rail's place, the pane following its lines; back gives the wheel to the rail, and back on the rail puts its lines in the pane again, the level before it back on the rail. A branch in the pane's lines (`TOOLS`) opens in the pane. A hold beside the Pokédex, the browser or the bell's list in the pane records for it as the button held on it does, that screen taking the wheel (`Ui::talk_screen`); the conversation a hold or a photo for the robot opens over what shows stands the rail on `CHAT`, and back returns to what showed, the rail on the line it stood on. The robot sits in the bar, at home too ([Style guide](style-guide.md#12-themes)).
 
 **Subtitles.** Every line shows its node's icon, its name, a subtitle and a chevron where it opens something; a setting's line, `FORGET` and `UNLINK` act in place and have none. Rail's pane shows a line's name and subtitle alone. One function writes the subtitle for all themes (`write_node_word`); Stage shows the same text under the middle icon.
 
@@ -40,7 +41,7 @@ In the other five themes each stage of the tree is a menu, a list of lines (`ui/
 | `CALLS` | `2 MISSED` while calls not seen yet wait, else `NONE MISSED`, or `NO CALLS YET` |
 | `PICTURES` | `24, 3 TODAY`, or `24` with none taken today |
 | `VIDEOS` | `6` |
-| `AUDIO NOTE` | `3, LAST 0:42` |
+| `SPEAKR` | `3, LAST 0:42` |
 | `NEWS` | `TODAY'S READY` once today's edition holds a rundown |
 | `RUNDOWNS` | how many of the rundowns kept are made (`2 OF 3 MADE`), or `NONE KEPT` |
 | `WEB` | where the page that shows is from: its site in capitals (`EN.WIKIPEDIA.ORG`), or the title of a page the model wrote; else `SAY OR TYPE WHERE TO GO` |
@@ -91,7 +92,7 @@ Above the suggestions the robot speaks at most two lines: a greeting by hour (`G
 | `AUTO MODE STOPS`, `AUTO MODE WAITS`, `AUTO MODE AN HOUR` | `SIGNAL` | `AFTER 20 REPLIES`, `30 S BETWEEN REPLIES`, `30 REPLIES AT THE MOST` | 5, 10, 20, 50, 100; 10 s, 30 s, 1, 2, 5 min; 10, 20, 30, 60 |
 | `AUTO MODEL`, `AUTO REASONING` | `SIGNAL` | as the robot's | as the robot's |
 | `UNLINK` | `SIGNAL` | `ON THE PHONE: LINKED DEVICES` | none: it tells, and swings on a click |
-| `SUMMARIZE MODEL`, `SUMMARIZE REASONING` | `NOTES` | as the robot's, for the summaries of notes and translations | as the robot's |
+| `SUMMARIZE MODEL`, `SUMMARIZE REASONING` | `NOTES` | as the robot's, for the summaries of translations, and of notes written before Speakr took them | as the robot's |
 | `EDITION` | `NEWS` | `08:00` or `OFF` | off, then 00:00 to 23:00 ([News](news.md)) |
 | `RUNDOWNS` | `NEWS` | `2 OF 3 MADE` or `NONE KEPT` | none: it opens the list of the rundowns the edition makes ([Rundowns](#rundowns)) |
 | `MODEL`, `REASONING` | `NEWS` | as the robot's, for the day's rundowns | as the robot's |
@@ -263,40 +264,38 @@ A config the console hands over while the window shows its lines (`tunnel BASE64
 
 ## Notes and texts
 
-**Audio notes** (`AUDIO NOTE`; screen `NOTES`, `ui/screen/memos.rs`). The first line is `RECORD` over `A NEW NOTE`, then the notes, newest first. A note's name is its creation time (`12 october 2026 19:03`). Its subtitle is its length and the start of its summary, or of its transcript if it has no summary, in as many whole words as fit; or `TRANSCRIBING` or `SUMMARIZING` while a model works on it. A line reads only the start of the text (`markdown::to_opening`), so drawing a line costs the same whatever the note's size. The bar shows the selected note's position (`2 of 3`), the count while `RECORD` is selected (`3 NOTES`, `1 NOTE`, `NONE YET`), the recording time (`RECORDING 0:07`), or, before all of these, why a request failed; in Companion `3 notes. The newest: 0:42.` or `No notes yet.`.
+**Speakr** (`SPEAKR`; screen `SPEAKR`, `ui/screen/memos.rs`). The first line is `RECORD` over `A NEW NOTE`, then the recordings, newest first. A note's name is its creation time (`12 october 2026 19:03`). Its subtitle is its length where the R1 knows it and its state (`speakr::note_state`): `PENDING` while no upload is kept and none is under way, and for every note while no Speakr address and token are kept; `UPLOADING` while the scribe uploads it; `TRANSCRIBING` while the kept status is `PENDING`, `QUEUED`, `PROCESSING` or `SUMMARIZING`; `TRANSCRIBED` on `COMPLETED`; `FAILED`. Its text is not shown, as the R1 keeps none. The bar shows the selected note's position (`2 of 3`), the count while `RECORD` is selected (`3 NOTES`, `1 NOTE`, `NONE YET`), the recording time (`RECORDING 0:07`), or, before all of these, why a request failed; in Companion `3 notes. The newest: 0:42.` or `No notes yet.`.
 
 Each theme draws an entry its own way ([Style guide](style-guide.md#12-themes)):
 
 | Theme | A note's entry |
 |---|---|
-| Stage, Rail | name over length and text |
-| Dial | icon; name over length and text |
-| Deck | a card one board row wide: the name in large text, then the length and two lines of text, with the chevron beside them |
-| Terminal | two lines of a table under `WHEN LEN WHAT`: short time (`12 oct 19:03`), length and the open mark, then the start of the text in the content colour |
-| Companion | the kind's mark in the mark colour (`graphic_eq` for a note); the date with the time dim after it, `0:42 long`, then the text |
+| Stage, Rail | name over length and state |
+| Dial | icon; name over length and state |
+| Deck | a card one board row wide: the name in large text, then the length and the state, with the chevron beside them |
+| Terminal | two lines of a table under `WHEN LEN WHAT`: short time (`12 oct 19:03`), length and the open mark, then the state in the content colour |
+| Companion | the kind's mark in the mark colour (`graphic_eq` for a note); the date with the time dim after it, `0:42 long`, then the state |
 
 | On the list | Effect |
 |---|---|
 | click on `RECORD` | starts recording: the line becomes `STOP` over `AND KEEP THE NOTE`, with the red recording disc before the name and four level blocks at the right, one per 12 dB from 54 dB below full scale; the bar counts `RECORDING 0:07`; the wheel only swings the line, and any click ends the recording |
-| click on `STOP` | stores the recording, lists it and sends it to the models automatically; a recording stopped before the microphone's sound was complete is not stored, and the bar shows `NOT RECORDED` |
+| click on `STOP` | stores the recording and lists it: it uploads to Speakr once while its address and token are kept, and waits as `PENDING` otherwise; a recording stopped before the microphone's sound was complete is not stored, and the bar shows `NOT RECORDED` |
 | click on a note | opens its page |
 | left swipe | back to the stage or menu; a running recording ends and is stored |
 
-A note's page shows `NOTE` over its name in the bar (Companion: `0:42 long, from 12 october.`), one line per action with its icon, `DELETE` last, drawn as an action (a tile or button where the theme has them):
+A note's page shows `NOTE` over its name in the bar (Companion: `0:42 long, from 12 october.`), one line per action with its icon, `DELETE` last, drawn as an action (a tile or button where the theme has them). An action that needs the sound does not show once Speakr has it and it is deleted:
 
 | Line | Subtitle | Effect |
 |---|---|---|
 | `PLAY` | the length | plays it; while playing the line is `STOP` over `PLAYING`, and a click stops it |
-| `SUMMARY` | start of the summary | opens it for reading; present once written |
-| `TRANSCRIPT` | start of the transcript | the same for the transcript |
 | `SEND` | `ON SIGNAL` | opens Signal's conversations with the note's sound waiting for the one it goes to as a voice note ([Signal](#signal)); the link window while the R1 is not linked |
-| `DELETE` | `THE NOTE AND WHAT IS WRITTEN OF IT`, or `THE NOTE` | deletes the note and all its files; the robot shakes its head; returns to the rebuilt list |
+| `DELETE` | `THE NOTE` | deletes the note, its kept upload and the rest of its files; the robot shakes its head; returns to the rebuilt list |
 
-While a note plays or a model works on it, the page's bar shows `PLAYING`, `TRANSCRIBING` or `SUMMARIZING`; new text replaces its line as it arrives, and the selected line stays selected. Recording or playing a note keeps the device awake. Failures stay in the bar until the wheel moves: `NOT RECORDED`, `STORAGE FULL`, `NOT PLAYED`, `NOT DELETED`, and from the models `NO NETWORK`, `NO OPENAI KEY`, `REFUSED`, `NOT WRITTEN`.
+While a note plays or uploads, the page's bar shows `PLAYING` or `UPLOADING`. Recording or playing a note keeps the device awake. Failures stay in the bar until the wheel moves: `NOT RECORDED`, `STORAGE FULL`, `NOT PLAYED`, `NOT DELETED`, and from Speakr `NO SPEAKR TOKEN`, `TOKEN REFUSED`, `SPEAKR FULL`, `NO TUNNEL`, `NOT WRITTEN`.
 
-**Reading a text** (`ui/screen/reader.rs`). `SUMMARY`, `TRANSCRIPT`, `CONVERSATION` or a rundown's line (`NEWS`, `FINANCE`) opens the text in the whole area under the bar; the bar shows the text's name over the entry's name (Companion: `Written 12 october.`) ([Style guide](style-guide.md#8-grids-and-lists)). A click swings the text; a left swipe returns to the entry's page with the text's line selected. A text that changes while it is read unfolds over the one before. The models' instructions ask for names and figures in bold.
+**Reading a text** (`ui/screen/reader.rs`). A `FACT`, a `RECOLLECTION`, a conversation's `SUMMARY` or `CONVERSATION`, or a rundown's line (`NEWS`, `FINANCE`), opens the text in the whole area under the bar; the bar shows the text's name over the entry's name (Companion: `Written 12 october.`) ([Style guide](style-guide.md#8-grids-and-lists)). A click swings the text; a left swipe returns to the entry's page with the text's line selected. A text that changes while it is read unfolds over the one before. The models' instructions ask for names and figures in bold.
 
-**Reading aloud.** Touching the robot over a news rundown, over a note's or translation's summary or over the browser's page ([Web](#web)) reads it aloud from the block at the top of the screen to the end ([Audio](audio.md#reading-aloud)). The next touch pauses, the one after resumes; leaving the text or sleep ends it. Under the text's name the bar shows `CONNECTING`, `READING` or `PAUSED`, or the failure (`NO NETWORK`, `NO OPENAI KEY`, `REFUSED`, `FAILED`, `NO ANSWER`). A reading ended by leaving the screen never shows as a failure. The device does not sleep on its own while reading aloud; a paused reading does not keep it awake.
+**Reading aloud.** Touching the robot over a news rundown, over a translation's summary or remarks or over the browser's page ([Web](#web)) reads it aloud from the block at the top of the screen to the end ([Audio](audio.md#reading-aloud)). The next touch pauses, the one after resumes; leaving the text or sleep ends it. Under the text's name the bar shows `CONNECTING`, `READING` or `PAUSED`, or the failure (`NO NETWORK`, `NO OPENAI KEY`, `REFUSED`, `FAILED`, `NO ANSWER`). A reading ended by leaving the screen never shows as a failure. The device does not sleep on its own while reading aloud; a paused reading does not keep it awake.
 
 **Translator** (`TRANSLATOR`; screen `TRANSLATIONS`). The first line is `TRANSLATE` over `A NEW CONVERSATION, BY OPENAI`, then stored conversations, newest first. Each is named by its start time, with the start of its summary, or its first remark, or `SUMMARIZING`. The bar counts as for notes (`3 TRANSLATIONS`, `1 TRANSLATION`, `NONE YET`); in Companion `3 conversations, the newest 12 october.`. A conversation's page, `TRANSLATION`, has `SUMMARY`, `CONVERSATION`, and last `DELETE` over `THE CONVERSATION AND ITS SUMMARY` or `THE CONVERSATION`.
 
@@ -335,7 +334,7 @@ The first line is `NEW`; after it each session's title, with how long ago it was
 
 ## The robot's memory
 
-`MEMORY` and `DAYS` under `ROBOT` list what the conversation keeps (`Shelf::Facts`, `Shelf::Days`) as the notes' screen lists notes, the `chat` thread listing them each time they open (`Chore::List`). `MEMORY` lists the facts as their files keep them, the profile's and those that always hold first, then those learned, the newest first, each named by the day it was learned (`friday 16 october 2026`) or `always`, its text as subtitle (Companion: `I keep 4 facts of you.`). A fact's page, `FACT`, has the fact as a text's line and `FORGET` over `THE FACT`. `DAYS` lists the days of the conversation, the newest first, each named by its day, its recollection as subtitle (Companion: `12 days, the newest 16 october.`); a day's page, `DAY`, has `RECOLLECTION`, `CONVERSATION`, the day's words as its file reads them, and `FORGET` over `THE DAY AND ITS RECOLLECTION` or `THE DAY`. A text opens as every text does, and none of them is read aloud. A click on `FORGET` forgets it at once, the robot shaking its head, and returns to the list ([Chat](chat.md#memory)). `FORGET` under `ROBOT` forgets the thread the model is given every turn, the robot shaking its head; while a turn is at work it swings. What the conversation asks to forget opens at its `FORGET`: the fact's or the day's page, or the menu standing on `FORGET` for the thread.
+`MEMORY` and `DAYS` under `ROBOT` list what the conversation keeps (`Shelf::Facts`, `Shelf::Days`) as the Speakr list lists recordings, the `chat` thread listing them each time they open (`Chore::List`). `MEMORY` lists the facts as their files keep them, the profile's and those that always hold first, then those learned, the newest first, each named by the day it was learned (`friday 16 october 2026`) or `always`, its text as subtitle (Companion: `I keep 4 facts of you.`). A fact's page, `FACT`, has the fact as a text's line and `FORGET` over `THE FACT`. `DAYS` lists the days of the conversation, the newest first, each named by its day, its recollection as subtitle (Companion: `12 days, the newest 16 october.`); a day's page, `DAY`, has `RECOLLECTION`, `CONVERSATION`, the day's words as its file reads them, and `FORGET` over `THE DAY AND ITS RECOLLECTION` or `THE DAY`. A text opens as every text does, and none of them is read aloud. A click on `FORGET` forgets it at once, the robot shaking its head, and returns to the list ([Chat](chat.md#memory)). `FORGET` under `ROBOT` forgets the thread the model is given every turn, the robot shaking its head; while a turn is at work it swings. What the conversation asks to forget opens at its `FORGET`: the fact's or the day's page, or the menu standing on `FORGET` for the thread.
 
 ## Signal
 
@@ -450,7 +449,7 @@ The bar shows `POKEDEX` over the lookup's state: `HOLD TO TALK`, `TYPE A NAME` w
 | Line | Value |
 |---|---|
 | `OPENAI` | `$0.02 THIS MONTH, $0.05 IN ALL` |
-| `CHAT`, `SIGNAL`, `CAMERA`, `AUDIO NOTE`, `TRANSLATOR`, `NEWS`, `WEB`, `BELL`, `POKEDEX`, in the tree's order | what the app cost over all months (`$0.04`); `POKEDEX` in firmware with the extras, or once something was paid for it |
+| `CHAT`, `SIGNAL`, `CAMERA`, `AUDIO NOTE`, `TRANSLATOR`, `NEWS`, `WEB`, `BELL`, `POKEDEX`, in this order | what the app cost over all months (`$0.04`); `AUDIO NOTE` for a note written down before Speakr took the notes; `POKEDEX` in firmware with the extras, or once something was paid for it |
 | one line per month with spending, newest first | `2026-10` over `$0.41` |
 | `LIMIT` (`savings`), a setting's line ([Settings](#settings)) | `$25 A MONTH` or `NONE` |
 | `SET OPENAI API KEY` (`key`), last | `KEPT`, or `NONE YET` |
@@ -469,9 +468,9 @@ The pages are built with the gathered figures, so opening one reads nothing. A c
 | | `MESSAGES SAID` | `<$0.01 FOR 2` | a message said for a draft that the speech model wrote down |
 | | `READ ALOUD` | `<$0.01 FOR 2` | a reading of what came, with at least one paid passage |
 | `CAMERA` | `PICTURES` | `$0.35 FOR 15` | a picture the pixel cam's image model drew, counted when its response is parsed, whether kept or not, plus any response without a picture that still bills tokens |
-| `AUDIO NOTE` | `NOTES` | `$0.02 FOR 3, 4 MIN` | a note whose transcript is complete and stored, however many pieces its audio was sent in (over 1200 s, or too large for one request); each piece adds its seconds and cost, so pieces of a failed or deleted note are paid for but count no note. A note that already has a transcript file is not sent again. Minutes are the billed seconds, rounded to the nearest minute |
-| | `SUMMARIES` | `<$0.01 FOR 3` | a note's summary |
-| | `READ ALOUD` | `$0.01 FOR 1` | a reading of a note's summary with at least one paid passage, from the touch to the last passage, leaving, sleep or a failure, including pauses and resumes |
+| `AUDIO NOTE` | `NOTES` | `$0.02 FOR 3, 4 MIN` | a note whose transcript was complete and stored before Speakr took the notes, however many pieces its audio was sent in (over 1200 s, or too large for one request); each piece adds its seconds and cost, so pieces of a failed or deleted note are paid for but count no note. Minutes are the billed seconds, rounded to the nearest minute |
+| | `SUMMARIES` | `<$0.01 FOR 3` | a note's summary, written before Speakr took the notes |
+| | `READ ALOUD` | `$0.01 FOR 1` | a reading of a note's summary with at least one paid passage, before Speakr took the notes |
 | `TRANSLATOR` | `SESSIONS` | `$0.05 FOR 1` | a session that cost anything, stored or not |
 | | `SUMMARIES` | `<$0.01 FOR 1` | a conversation's summary |
 | | `READ ALOUD` | `$0.01 FOR 1` | a reading of a conversation's summary, counted as a note's |

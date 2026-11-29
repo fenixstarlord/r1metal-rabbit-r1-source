@@ -70,14 +70,6 @@ fn accept_ended(result: io::Result<(u16, Vec<u8>)>, has_end: bool) -> io::Result
     })
 }
 
-/// Books a note whose transcript is complete and stored; its sound's pieces were booked as they were paid.
-pub fn book_note(account: &Account) {
-    account.add(|ledger, year, month| {
-        ledger.add_note(year, month);
-        true
-    });
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -106,6 +98,5 @@ mod tests {
         assert!(matches!(streamed, Err(Fault::Temporary(_))), "nor are its words asked for as they come");
         prepare(&account, &down);
         assert_eq!(account.0.pool.idle_count(), 0, "and no connection is made ahead for words nobody can pay for");
-        book_note(&account);
     }
 }

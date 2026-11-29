@@ -218,6 +218,17 @@ The owner sets up the Speakr site's router as in phase 1, step 1, for Speakr's p
 is a second config for the same part, up for an upload and down after it. Check: a note recorded on LTE
 (a phone's hotspot until the R1 has a SIM) appears in Speakr and reaches `COMPLETED`; one recorded offline uploads later; the tunnel is down between
 uploads.
+Speakr takes over the notes (owner, 2026-11-29). `SPEAKR`, with the `interpreter_mode` icon, stands in
+the tree after `SESSIONS` and opens what was the notes' list: `RECORD`, then a line per recording, newest
+first, named by when it was recorded, its subtitle `PENDING`, `UPLOADING`, `TRANSCRIBING`, `TRANSCRIBED` or
+`FAILED`. A note uploads once it is recorded; once Speakr has it, the R1 deletes its sound and keeps its
+line, with Speakr's id and status. While the list shows, the R1 asks Speakr how each line not yet
+`TRANSCRIBED` or `FAILED` stands. A `FAILED` one failed on Speakr's side: the owner sees to it in Speakr's
+own app, and the R1 does not retry it. Without Speakr's address and token a note waits as `PENDING`: the R1
+writes no note's transcript or summary any more. The notes app goes, and with it the `MIC` menu;
+`TRANSLATOR` stands in the tree further down, before `SETTINGS`. Check: a note's line goes from `PENDING`
+or `UPLOADING` to `TRANSCRIBING` to `TRANSCRIBED`, its sound is gone from the R1 once uploaded, and its
+line stays after a restart.
 
 **6.** Moved: Strip is phase 10, the last (owner, 2026-11-28).
 

@@ -15,9 +15,10 @@ use crate::domain::paper::dates::{to_edition_name, to_entry_name};
 use crate::domain::paper::markdown;
 use crate::domain::paper::names::note_sound_path;
 use crate::domain::paper::sheet::{SUMMARY, to_rundown_bar};
-use crate::domain::scene::shelf_names;
+use crate::domain::scene::{shelf_count_names, shelf_names};
 use crate::domain::scribe::state::Report as ScribeReport;
 use crate::domain::shelf::Shelf;
+use crate::domain::speakr::{NoteState, note_state as to_note_state};
 use crate::domain::uses::Use;
 use crate::openai::ledger::SummaryKind;
 use crate::signal::attachment::Enclosure;
@@ -48,6 +49,10 @@ const RECORDING: &str = "RECORDING ";
 const SUMMARIZING: &str = "SUMMARIZING";
 const GATHERING: &str = "GATHERING";
 const WRITING: &str = "WRITING";
+const PENDING: &str = "PENDING";
+const UPLOADING: &str = "UPLOADING";
+const TRANSCRIBED: &str = "TRANSCRIBED";
+const FAILED: &str = "FAILED";
 const PLAY_ICON: &str = icon!("play_arrow");
 const STOP_ICON: &str = icon!("stop");
 const DELETE_ICON: &str = icon!("delete");
@@ -63,6 +68,16 @@ const fn first_entry(shelf: Shelf) -> usize {
     match shelf {
         Shelf::Notes | Shelf::Talks => 1,
         Shelf::News | Shelf::Facts | Shelf::Days => 0,
+    }
+}
+
+const fn note_state_word(state: NoteState) -> &'static str {
+    match state {
+        NoteState::Pending => PENDING,
+        NoteState::Uploading => UPLOADING,
+        NoteState::Transcribing => TRANSCRIBING,
+        NoteState::Transcribed => TRANSCRIBED,
+        NoteState::Failed => FAILED,
     }
 }
 
@@ -169,6 +184,7 @@ pub(crate) struct Memos {
     pub(crate) recording: Stopwatch,
     pub(in crate::ui) playing: Option<String>,
     pub(super) writing: Option<String>,
+    uploading: Option<String>,
     pub(super) summarizing: Option<String>,
     pub(super) fault: Option<Cause>,
     pub(super) requests: Vec<Request>,
@@ -194,6 +210,7 @@ impl Memos {
             recording: Stopwatch::default(),
             playing: None,
             writing: None,
+            uploading: None,
             summarizing: None,
             fault: None,
             requests: Vec::new(),
@@ -283,6 +300,11 @@ impl Ui {
         core::mem::take(&mut self.memos.requests)
     }
 
+    /// The notes the Speakr list shows, each with its kept upload.
+    pub fn note_uploads(&self) -> Vec<(String, Option<crate::domain::speakr::Kept>)> {
+        self.memos.entries.iter().flatten().map(|memo| (memo.stem.clone(), memo.kept.clone())).collect()
+    }
+
     pub(super) fn current_memo(&self) -> Option<&Memo> {
         let (entries, open_entry) = (self.memos.entries.as_ref()?, self.memos.open_entry.as_ref()?);
         entries.iter().find(|memo| memo.stem == *open_entry)
@@ -308,13 +330,20 @@ impl Ui {
         let Some(memo) = self.current_memo() else {
             return Vec::new();
         };
-        let play = (self.memos.shelf == Shelf::Notes).then_some(PageLine::Play);
-        let delete = (self.memos.shelf != Shelf::News).then_some(PageLine::Delete);
-        let rundowns = (0..memo.rundowns.len()).map(Text::Rundown);
-        let texts =
-            [Text::Summary, Text::Words].into_iter().chain(rundowns).filter(|text| body_of(memo, *text).is_some());
+        let shelf = self.memos.shelf;
+        let play = (shelf == Shelf::Notes && memo.has_sound).then_some(PageLine::Play);
+        let delete = (shelf != Shelf::News).then_some(PageLine::Delete);
         let send = play.map(|_| PageLine::Send);
-        play.into_iter().chain(texts.map(PageLine::Read)).chain(send).chain(delete).collect()
+        let mut lines: Vec<PageLine> = play.into_iter().collect();
+        if shelf != Shelf::Notes {
+            let rundowns = (0..memo.rundowns.len()).map(Text::Rundown);
+            let texts =
+                [Text::Summary, Text::Words].into_iter().chain(rundowns).filter(|text| body_of(memo, *text).is_some());
+            lines.extend(texts.map(PageLine::Read));
+        }
+        lines.extend(send);
+        lines.extend(delete);
+        lines
     }
 
     pub(crate) fn do_entries_last(&self) -> bool {
@@ -454,21 +483,28 @@ impl Ui {
         let memos = &self.memos;
         let is_recording = memos.recorder.as_ref().is_some_and(|recorder| recorder.0);
         let playing = memos.recorder.as_ref().and_then(|recorder| recorder.1.as_deref());
-        let (writing, summarizing) = match self.visible_shelf() {
-            Some(Shelf::News) => (memos.editor.0.as_deref(), memos.editor.1.as_deref()),
-            Some(Shelf::Talks) => memos.scribe.names_of(SummaryKind::Talk),
-            Some(Shelf::Facts | Shelf::Days) => (None, None),
-            Some(Shelf::Notes) | None => memos.scribe.names_of(SummaryKind::Note),
+        let (writing, uploading, summarizing) = match self.visible_shelf() {
+            Some(Shelf::News) => (memos.editor.0.as_deref(), None, memos.editor.1.as_deref()),
+            Some(Shelf::Talks) => {
+                let (writing, summarizing) = memos.scribe.names_of(SummaryKind::Talk);
+                (writing, None, summarizing)
+            }
+            Some(Shelf::Facts | Shelf::Days) => (None, None, None),
+            Some(Shelf::Notes) | None => {
+                let (writing, summarizing) = memos.scribe.names_of(SummaryKind::Note);
+                (writing, memos.scribe.uploading_of(SummaryKind::Note), summarizing)
+            }
         };
         let is_same = playing == memos.playing.as_deref()
             && writing == memos.writing.as_deref()
+            && uploading == memos.uploading.as_deref()
             && summarizing == memos.summarizing.as_deref();
-        let changed = (!is_same).then(|| [playing, writing, summarizing].map(|stem| stem.map(String::from)));
+        let changed = (!is_same).then(|| [playing, writing, uploading, summarizing].map(|stem| stem.map(String::from)));
         self.set_memo_work(is_recording, changed, now_ns)
     }
 
-    // Takes the recording's state, and the stems played, written and summarized where any of them changed.
-    fn set_memo_work(&mut self, is_recording: bool, changed: Option<[Option<String>; 3]>, now_ns: u64) -> bool {
+    // Takes the recording's state, and the stems played, written, uploaded and summarized where any of them changed.
+    fn set_memo_work(&mut self, is_recording: bool, changed: Option<[Option<String>; 4]>, now_ns: u64) -> bool {
         if is_recording == self.memos.recording.start_ns.is_some() && changed.is_none() {
             return false;
         }
@@ -479,7 +515,7 @@ impl Ui {
             }
         }
         if let Some(stems) = changed {
-            [self.memos.playing, self.memos.writing, self.memos.summarizing] = stems;
+            [self.memos.playing, self.memos.writing, self.memos.uploading, self.memos.summarizing] = stems;
         }
         self.deal_memos();
         self.deal_sheet();
@@ -507,19 +543,28 @@ impl Ui {
 
     fn entry_item(&self, memo: &Memo) -> Item {
         let (shelf, stem) = (self.memos.shelf, memo.stem.as_str());
-        let length = if shelf == Shelf::Notes { to_duration_text(memo.seconds) } else { String::new() };
-        let first_rundown = memo.rundowns.first().map(|rundown| rundown.1.as_str());
-        let body = memo.summary.as_deref().or(memo.words.as_deref()).or(first_rundown).unwrap_or_default();
+        let length =
+            if shelf == Shelf::Notes && memo.seconds > 0 { to_duration_text(memo.seconds) } else { String::new() };
         let (writing_word, summary_word) = work_words(shelf);
-        let text = if self.memos.writing.as_deref() == Some(stem) {
+        let text = if shelf == Shelf::Notes {
+            note_state_word(self.note_state(memo)).into()
+        } else if self.memos.writing.as_deref() == Some(stem) {
             writing_word.into()
         } else if self.memos.summarizing.as_deref() == Some(stem) {
             summary_word.into()
         } else {
+            let first_rundown = memo.rundowns.first().map(|rundown| rundown.1.as_str());
+            let body = memo.summary.as_deref().or(memo.words.as_deref()).or(first_rundown).unwrap_or_default();
             markdown::to_opening(body, ENTRY_LINES * self.line_room(List::Memos) + 1).trim().into()
         };
         let item = Item::entry(entry_name(shelf, stem), to_brief_name(&dating(shelf, stem)), length, text);
         item.with_icon(icon_of(shelf)).with_mark(mark_of(shelf))
+    }
+
+    fn note_state(&self, memo: &Memo) -> NoteState {
+        let has_speakr = self.settings.speakr_service.is_some() && self.has_speakr_token() == Some(true);
+        let is_uploading = self.memos.uploading.as_deref() == Some(memo.stem.as_str());
+        to_note_state(memo.kept.as_ref(), is_uploading, has_speakr)
     }
 
     pub(crate) fn memos_item(&self, index: usize) -> Option<Item> {
@@ -587,7 +632,6 @@ impl Ui {
         let memo = self.current_memo()?;
         let (lines, room) = (self.page_lines(), self.line_room(List::Memo));
         let has_summary = lines.contains(&PageLine::Read(Text::Summary));
-        let has_text = lines.iter().any(|line| matches!(line, PageLine::Read(_)));
         let stem = Some(memo.stem.as_str());
         Some(match (*lines.get(index)?, self.memos.shelf) {
             (PageLine::Play, _) if self.memos.playing.as_deref() == stem => {
@@ -600,9 +644,6 @@ impl Ui {
                 Item { text: opening.trim().into(), ..Item::lead(name, "") }.with_icon(icon)
             }
             (PageLine::Send, _) => Item::action("SEND", "ON SIGNAL", SEND_ICON),
-            (PageLine::Delete, Shelf::Notes) if has_text => {
-                Item::action(DELETE, "THE NOTE AND WHAT IS WRITTEN OF IT", DELETE_ICON)
-            }
             (PageLine::Delete, Shelf::Notes) => Item::action(DELETE, "THE NOTE", DELETE_ICON),
             (PageLine::Delete, Shelf::Talks) if has_summary => {
                 Item::action(DELETE, "THE CONVERSATION AND ITS SUMMARY", DELETE_ICON)
@@ -671,7 +712,9 @@ impl Ui {
 
     pub(super) fn view_memos<'a>(&'a self, word: &'a mut String, now_ns: u64) -> View<'a> {
         let recording = self.memos.recording.start_ns.filter(|_| self.does_recording_show());
-        let (first, (plural, singular)) = (first_entry(self.memos.shelf), shelf_names(self.memos.shelf));
+        let shelf = self.memos.shelf;
+        let (first, (name, (plural, singular))) =
+            (first_entry(shelf), (shelf_names(shelf).0, shelf_count_names(shelf)));
         let entries = self.memos.grid.items.map(|count| count.saturating_sub(first));
         let selection = self.memos.grid.selection.checked_sub(first);
         let is_status = match (self.memos.fault.map(cause_word), recording, self.edition_status()) {
@@ -703,7 +746,7 @@ impl Ui {
             speech: Some(write_memos_speech),
             ..BarWords::default()
         };
-        View::Lines { list: List::Memos, name: plural, words }
+        View::Lines { list: List::Memos, name, words }
     }
 
     pub(super) fn view_memo(&self) -> View<'_> {
@@ -711,6 +754,7 @@ impl Ui {
         let status = match self.memos.fault {
             Some(cause) => Some(cause_word(cause)),
             None if stem.is_some() && self.memos.playing.as_deref() == stem => Some(PLAYING),
+            None if stem.is_some() && self.memos.uploading.as_deref() == stem => Some(UPLOADING),
             None if stem.is_some() && self.memos.writing.as_deref() == stem => Some(writing_word),
             None if stem.is_some() && self.memos.summarizing.as_deref() == stem => Some(summary_word),
             None => None,

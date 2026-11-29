@@ -252,6 +252,9 @@ impl Ui {
         if let Some(has_token) = report.has_token {
             self.has_speakr_token = Some(has_token);
         }
+        if report.note_changed {
+            self.memos.file_changes = self.memos.file_changes.wrapping_add(1);
+        }
     }
 
     /// Whether the Speakr service's token is kept, where the part last told.

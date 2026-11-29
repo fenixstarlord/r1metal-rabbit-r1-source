@@ -6,15 +6,12 @@ use crate::base::text::to_one_line;
 use crate::base::time::to_duration_text;
 use crate::domain::dialogue::Turn;
 use crate::openai::ledger::SummaryKind;
-use crate::openai::models::{Model, interpreter, transcriber};
+use crate::openai::models::{Model, interpreter};
 use alloc::format;
 use alloc::string::String;
-use alloc::vec::Vec;
 
 const TRANSLATOR_MARK: &str = "**Translator:**";
 pub(crate) const HEAD_END: &str = "\n---\n";
-const PARAGRAPH_CHARS: usize = 600;
-const SENTENCE_ENDS: [char; 3] = ['.', '?', '!'];
 // What a summary is called over its text: on its document's bar, and where the interface names it.
 pub(crate) const SUMMARY: &str = "SUMMARY";
 const NOTE_TASK: &str = include_str!("../../../assets/notes/summary.txt");
@@ -84,42 +81,6 @@ impl<'a> Subject<'a> {
     }
 }
 
-fn paragraph_end(text: &str) -> Option<usize> {
-    text.char_indices().enumerate().find_map(|(count, (at, character))| {
-        let end = at + character.len_utf8();
-        let ends_sentence = SENTENCE_ENDS.contains(&character) && text[end..].starts_with(char::is_whitespace);
-        (ends_sentence && count + 1 >= PARAGRAPH_CHARS).then_some(end)
-    })
-}
-
-fn to_paragraphs(words: &str) -> String {
-    let lines: Vec<&str> = words.lines().map(str::trim).filter(|line| !line.is_empty()).collect();
-    if lines.len() > 1 {
-        return lines.join("\n\n");
-    }
-    let mut text = String::with_capacity(words.len());
-    let mut rest = words.trim();
-    while let Some(end) = paragraph_end(rest) {
-        let (paragraph, tail) = rest.split_at(end);
-        text.push_str(paragraph);
-        text.push_str("\n\n");
-        rest = tail.trim_start();
-    }
-    text.push_str(rest);
-    text
-}
-
-pub(crate) fn to_words_file(stem: &str, seconds: u64, words: &str) -> String {
-    format!(
-        "# Note of {}\n\nTranscript of `{}` ({}), written down by OpenAI's `{}`.\n{HEAD_END}\n{}\n",
-        to_sentence_date(stem),
-        sound_file(stem),
-        to_duration_text(seconds),
-        transcriber::MODEL,
-        to_paragraphs(words)
-    )
-}
-
 fn to_remark_lines(turn: &Turn) -> String {
     let (source, translation) = (to_one_line(&turn.source), to_one_line(&turn.translation));
     match (source.is_empty(), translation.is_empty()) {
@@ -186,12 +147,6 @@ mod tests {
 
     #[test]
     fn words_and_summary_files() {
-        let file = to_words_file(STEM, 42, " Buy milk. And call Anna. ");
-        assert_eq!(
-            file,
-            "# Note of 12 October 2026, 19:03\n\nTranscript of `20261012_190328.m4a` (0:42), written down by OpenAI's `gpt-transcribe`.\n\n---\n\nBuy milk. And call Anna.\n"
-        );
-        assert_eq!(body(&file), "Buy milk. And call Anna.");
         let summary = to_summary_file(NOTE, "Shopping.\n\n## To do\n\n- **Anna**: call\n\n---\n\nEnd\n", Model::Luna);
         assert!(summary.starts_with(
             "# Note of 12 October 2026, 19:03\n\nSummary of `20261012_190328.m4a` (0:42), made by OpenAI's `gpt-6-luna` from its [transcript](20261012_190328_transcript.md).\n\n---\n\nShopping."
@@ -232,23 +187,6 @@ mod tests {
     fn summary_tasks() {
         assert!(summary_task(SummaryKind::Note).contains("concise summary"));
         assert!(summary_task(SummaryKind::Talk).contains("once in each of the two languages"));
-    }
-
-    #[test]
-    fn paragraph_cuts() {
-        let sentence = "This sentence has just fifty characters to its end. ";
-        let long: String = core::iter::repeat_n(sentence, 30).collect();
-        let text = to_paragraphs(&long);
-        let parts: Vec<&str> = text.split("\n\n").collect();
-        assert_eq!(parts.len(), 3);
-        assert!(parts.iter().all(|part| part.ends_with("end.") && part.starts_with("This")));
-        assert_eq!(parts[0].len(), 12 * 52 - 1);
-        assert_eq!(text.replace("\n\n", " "), long.trim());
-        assert_eq!(to_paragraphs("One.\n\nTwo.\r\n  Three.  "), "One.\n\nTwo.\n\nThree.");
-        assert_eq!(
-            (to_paragraphs("3.14 is no end. Ok"), to_paragraphs("")),
-            ("3.14 is no end. Ok".into(), String::new())
-        );
     }
 
     #[test]

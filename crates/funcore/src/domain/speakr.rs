@@ -38,6 +38,12 @@ pub const BOUNDARY_BYTES: usize = 16;
 /// How long a request waits for the Speakr tunnel to carry it.
 pub const CARRY_WAIT: Duration = Duration::from_secs(20);
 
+// How often a note's status is asked again while its list shows.
+const STATUS_EVERY: Duration = Duration::from_secs(30);
+
+const COMPLETED: &str = "COMPLETED";
+const FAILED: &str = "FAILED";
+
 /// The Speakr service the scribe finds: its address and its token.
 #[derive(Clone)]
 pub struct Service {
@@ -267,18 +273,32 @@ pub fn kept_file(stem: &str) -> String {
     crate::domain::paper::names::speakr_file(stem)
 }
 
-/// What a note's kept upload holds: Speakr's id and the status the upload answered.
+/// What a note's kept upload holds: Speakr's id, the status the upload answered and the sound's length.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct Kept {
     pub id: u64,
     pub(super) status: String,
+    pub(super) seconds: Option<u64>,
 }
 
-// The kept upload's text: its id and status, one line each.
-pub(super) fn to_kept_text(upload: &Kept) -> String {
+impl Kept {
+    /// The kept upload with its status replaced.
+    pub fn with_status(self, status: String) -> Kept {
+        Kept { status, ..self }
+    }
+
+    // True once Speakr will not change the status any more.
+    fn is_settled(&self) -> bool {
+        matches!(self.status.as_str(), COMPLETED | FAILED)
+    }
+}
+
+/// The kept upload's text: its id, status and length, one line each where it is known.
+pub fn to_kept_text(upload: &Kept) -> String {
     let status: String =
         upload.status.chars().map(|character| if character.is_control() { ' ' } else { character }).collect();
-    format!("id {}\nstatus {}\n", upload.id, status.trim())
+    let seconds = upload.seconds.map(|seconds| format!("seconds {seconds}\n")).unwrap_or_default();
+    format!("id {}\nstatus {}\n{seconds}", upload.id, status.trim())
 }
 
 /// The kept upload of a text, none where no line reads.
@@ -288,7 +308,44 @@ pub fn parse_kept(text: &str) -> Option<Kept> {
         let status = word.trim();
         (!status.is_empty() && !status.chars().any(char::is_control)).then_some(status)
     })?;
-    Some(Kept { id, status: status.to_string() })
+    let seconds = last_value(text, "seconds", |word| word.trim().parse::<u64>().ok());
+    Some(Kept { id, status: status.to_string(), seconds })
+}
+
+// What the list says of a note: whether Speakr has it and how far it got.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum NoteState {
+    Pending,
+    Uploading,
+    Transcribing,
+    Transcribed,
+    Failed,
+}
+
+// The note's state from its kept upload and whether the scribe uploads it now; `PENDING` while no Speakr address and token are kept.
+pub(crate) fn note_state(kept: Option<&Kept>, is_uploading: bool, has_speakr: bool) -> NoteState {
+    if !has_speakr {
+        return NoteState::Pending;
+    }
+    match kept {
+        None if is_uploading => NoteState::Uploading,
+        None => NoteState::Pending,
+        Some(kept) => match kept.status.as_str() {
+            COMPLETED => NoteState::Transcribed,
+            FAILED => NoteState::Failed,
+            _ => NoteState::Transcribing,
+        },
+    }
+}
+
+/// The log line of a note's sound deleted once Speakr has it.
+pub fn to_deleted_sound_line(stem: &str) -> String {
+    format!("speakr: {stem}: the sound is deleted, Speakr has it")
+}
+
+/// The log line of a note's status that came to none.
+pub fn to_status_failed_line(stem: &str, reason: &str) -> String {
+    format!("speakr: {stem}: the status is not read: {reason}")
 }
 
 /// The request of a kept upload's status.
@@ -455,8 +512,8 @@ pub enum Order {
     Forget,
     // The address the tunnel routes, and whether the tunnel carries a request.
     Check { address: SocketAddrV4, carries: bool },
-    // The address the tunnel routes and the note whose kept upload is asked about.
-    Status { address: SocketAddrV4, stem: String },
+    // The address the tunnel routes, the note whose kept upload is asked about, and whether the console waits for the answer.
+    Status { address: SocketAddrV4, stem: String, is_console: bool },
 }
 
 /// The part's report.
@@ -470,6 +527,8 @@ pub struct Report {
     pub check: Option<Result<String, String>>,
     /// The console's answer to a status.
     pub status: Option<Result<String, String>>,
+    // Whether a note's kept upload was written.
+    pub(crate) note_changed: bool,
 }
 
 impl Report {
@@ -488,9 +547,11 @@ impl Report {
         Report { check: Some(outcome.to_answer()), ..Report::default() }
     }
 
-    /// The report of a status.
-    pub fn from_status(result: Result<String, String>) -> Report {
-        Report { status: Some(result), ..Report::default() }
+    /// The report of a status, answered to the console where it waits and kept to the list either way.
+    pub fn from_status(result: Result<String, String>, is_console: bool) -> Report {
+        let note_changed = result.is_ok();
+        let status = is_console.then_some(result);
+        Report { status, note_changed, ..Report::default() }
     }
 
     fn merge(self, newer: Report) -> Report {
@@ -499,8 +560,15 @@ impl Report {
             store: newer.store.or(self.store),
             check: newer.check.or(self.check),
             status: newer.status.or(self.status),
+            note_changed: newer.note_changed || self.note_changed,
         }
     }
+}
+
+// When each shown note's status was last asked, by stem.
+#[derive(Default)]
+struct Schedule {
+    asked: Vec<(String, Duration)>,
 }
 
 /// The state the part's thread and the main loop share.
@@ -511,6 +579,7 @@ pub struct State {
     is_working: bool,
     is_tunnelled: bool,
     speakr_carries: bool,
+    schedule: Schedule,
 }
 
 impl Order {
@@ -569,6 +638,58 @@ impl State {
     /// True while no order waits and none is being done.
     pub fn is_off(&self) -> bool {
         self.orders.is_empty() && !self.is_working
+    }
+
+    /// Queues the status of each note that is due; true where any waits. The shown notes not yet `COMPLETED` or `FAILED` are asked at the list's opening and then every `STATUS_EVERY`.
+    pub fn order_statuses<'a>(
+        &mut self,
+        notes: impl IntoIterator<Item = (&'a str, Option<&'a Kept>)>,
+        is_shown: bool,
+        address: Option<SocketAddrV4>,
+        has_token: bool,
+        now: Duration,
+    ) -> bool {
+        let due = self.due_statuses(notes, is_shown && address.is_some() && has_token, now);
+        let Some(address) = address else {
+            return false;
+        };
+        let has_any = !due.is_empty();
+        for stem in due {
+            self.order(Order::Status { address, stem, is_console: false });
+        }
+        has_any
+    }
+
+    fn due_statuses<'a>(
+        &mut self,
+        notes: impl IntoIterator<Item = (&'a str, Option<&'a Kept>)>,
+        is_shown: bool,
+        now: Duration,
+    ) -> Vec<String> {
+        if !is_shown {
+            self.schedule.asked.clear();
+            return Vec::new();
+        }
+        let notes: Vec<(&str, Option<&Kept>)> = notes.into_iter().collect();
+        self.schedule.asked.retain(|(stem, _)| notes.iter().any(|(shown, _)| shown == stem));
+        let mut due = Vec::new();
+        for (stem, kept) in notes.iter().copied() {
+            let Some(kept) = kept else {
+                continue;
+            };
+            if kept.is_settled() {
+                continue;
+            }
+            let last = self.schedule.asked.iter().find(|(asked, _)| asked == stem).map(|(_, at)| *at);
+            if last.is_none_or(|last| now >= last + STATUS_EVERY) {
+                due.push(stem.to_string());
+                match self.schedule.asked.iter_mut().find(|(asked, _)| asked == stem) {
+                    Some((_, at)) => *at = now,
+                    None => self.schedule.asked.push((stem.to_string(), now)),
+                }
+            }
+        }
+        due
     }
 }
 
@@ -696,16 +817,78 @@ mod tests {
 
     #[test]
     fn kept_upload_round_trip() {
-        let kept = Kept { id: 123, status: "PENDING".into() };
+        let kept = Kept { id: 123, status: "PENDING".into(), seconds: Some(42) };
         let text = to_kept_text(&kept);
-        assert_eq!(text, "id 123\nstatus PENDING\n");
-        assert_eq!(parse_kept(&text), Some(kept));
+        assert_eq!(text, "id 123\nstatus PENDING\nseconds 42\n");
+        assert_eq!(parse_kept(&text), Some(kept.clone()));
+        assert_eq!(
+            parse_kept("id 123\nstatus PENDING\n"),
+            Some(Kept { id: 123, status: "PENDING".into(), seconds: None }),
+            "a file written before the length still reads"
+        );
+        assert_eq!(
+            parse_kept("id 123\nstatus PENDING\nseconds x\n"),
+            Some(Kept { id: 123, status: "PENDING".into(), seconds: None }),
+            "a length that does not read is no length"
+        );
         assert_eq!(parse_kept("status PENDING\n"), None, "an id is owed");
         assert_eq!(parse_kept("id x\nstatus PENDING\n"), None);
         assert_eq!(parse_kept("id 1\nstatus \n"), None);
         assert_eq!(
-            parse_kept(&to_kept_text(&Kept { id: 2, status: "a\nb".into() })),
-            Some(Kept { id: 2, status: "a b".into() })
+            parse_kept(&to_kept_text(&Kept { id: 2, status: "a\nb".into(), seconds: None })),
+            Some(Kept { id: 2, status: "a b".into(), seconds: None })
+        );
+        assert_eq!(
+            kept.with_status("COMPLETED".into()),
+            Kept { id: 123, status: "COMPLETED".into(), seconds: Some(42) },
+            "the status changes and the rest stays"
+        );
+    }
+
+    #[test]
+    fn note_states() {
+        let kept = |status: &str| Kept { id: 1, status: status.into(), seconds: None };
+        assert_eq!(note_state(None, false, true), NoteState::Pending);
+        assert_eq!(note_state(None, true, true), NoteState::Uploading);
+        for status in ["PENDING", "QUEUED", "PROCESSING", "SUMMARIZING"] {
+            let kept = kept(status);
+            assert_eq!(note_state(Some(&kept), false, true), NoteState::Transcribing, "{status}");
+        }
+        let completed = kept("COMPLETED");
+        assert_eq!(note_state(Some(&completed), false, true), NoteState::Transcribed);
+        let failed = kept("FAILED");
+        assert_eq!(note_state(Some(&failed), false, true), NoteState::Failed);
+        assert_eq!(note_state(Some(&completed), false, false), NoteState::Pending, "no service, no upload");
+    }
+
+    #[test]
+    fn statuses_asked_at_opening_and_every_round() {
+        let pending = Kept { id: 1, status: "PENDING".into(), seconds: None };
+        let completed = Kept { id: 2, status: "COMPLETED".into(), seconds: None };
+        let failed = Kept { id: 3, status: "FAILED".into(), seconds: None };
+        let notes = || {
+            [("a", Some(&pending)), ("b", Some(&completed)), ("c", Some(&failed)), ("d", None), ("e", Some(&pending))]
+        };
+        let now = |seconds| Duration::from_secs(seconds);
+        let mut state = State::default();
+        assert_eq!(state.due_statuses(notes(), true, now(0)), ["a", "e"], "the shown notes not yet told");
+        assert_eq!(state.due_statuses(notes(), true, now(10)), Vec::<String>::new(), "not again within 30 s");
+        assert_eq!(state.due_statuses(notes(), true, now(30)), ["a", "e"], "again after 30 s");
+        assert!(
+            !state.due_statuses(notes(), true, now(31)).iter().any(|stem| stem == "b" || stem == "c"),
+            "a COMPLETED or FAILED note is never asked"
+        );
+        assert_eq!(
+            state.due_statuses(notes(), false, now(40)),
+            Vec::<String>::new(),
+            "nothing while the list does not show"
+        );
+        assert_eq!(state.due_statuses(notes(), true, now(41)), ["a", "e"], "the opening asks every note again");
+        let fresh = Kept { id: 4, status: "QUEUED".into(), seconds: None };
+        assert_eq!(
+            state.due_statuses([("a", Some(&pending)), ("f", Some(&fresh))], true, now(42)),
+            ["f"],
+            "a note that comes to the list is asked at once"
         );
     }
 
@@ -798,7 +981,7 @@ mod tests {
         state.order(Order::Keep("secret".into()));
         state.order(Order::Forget);
         state.order(Order::Check { address: ADDRESS, carries: true });
-        state.order(Order::Status { address: ADDRESS, stem: STEM.into() });
+        state.order(Order::Status { address: ADDRESS, stem: STEM.into(), is_console: true });
         assert!(!state.is_off());
         assert!(state.wants_tunnel(), "a check or a status waits for the tunnel");
         assert!(!state.does_speakr_carry());
@@ -818,9 +1001,12 @@ mod tests {
         assert!(state.wants_tunnel(), "the status still waits for it");
         assert_eq!(state.take_report().check, Some(Err("no token is kept".to_string())));
         let _ = state.next_order();
-        state.add_report(Report::from_status(Ok("PENDING".into())));
+        state.add_report(Report::from_status(Ok("PENDING".into()), true));
         assert!(!state.wants_tunnel());
-        assert_eq!(state.take_report().status, Some(Ok("PENDING".to_string())));
+        let report = state.take_report();
+        assert_eq!((report.status, report.note_changed), (Some(Ok("PENDING".to_string())), true));
+        let scheduled = Report::from_status(Ok("COMPLETED".into()), false);
+        assert_eq!((scheduled.status, scheduled.note_changed), (None, true), "no console waits for it");
         assert!(state.is_off());
     }
 

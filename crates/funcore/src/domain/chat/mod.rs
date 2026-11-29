@@ -74,7 +74,7 @@ pub const fn to_search_line(has_sound: bool) -> &'static str {
 pub fn to_fact_entries(memory: &Memory) -> Vec<Memo> {
     let to_entry = |stem: String| {
         let text = split_day(stem.clone()).1;
-        Memo { stem, seconds: 0, words: None, summary: Some(text), rundowns: Vec::new() }
+        Memo { stem, seconds: 0, has_sound: true, kept: None, words: None, summary: Some(text), rundowns: Vec::new() }
     };
     memory.facts().into_iter().map(to_entry).collect()
 }
@@ -87,7 +87,7 @@ pub fn to_listed_days(days: Vec<String>) -> Vec<String> {
 /// A day of the conversation as its list shows it: its recollection, and its words as read.
 pub fn to_day_entry(day: String, recollection: Option<String>, words: String) -> Memo {
     let words = Some(words).filter(|words| !words.trim().is_empty());
-    Memo { stem: day, seconds: 0, words, summary: recollection, rundowns: Vec::new() }
+    Memo { stem: day, seconds: 0, has_sound: true, kept: None, words, summary: recollection, rundowns: Vec::new() }
 }
 
 /// The log line of what was forgotten, which names no fact.

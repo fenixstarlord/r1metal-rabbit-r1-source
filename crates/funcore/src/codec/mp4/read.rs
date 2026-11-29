@@ -482,15 +482,6 @@ impl Soundtrack {
         first_track(index, length, |track, length| Soundtrack::read_track(track, length, frame, movie))
     }
 
-    pub(in crate::codec) const fn lead_from(&self, first: usize) -> u32 {
-        if first == 0 { self.sound.lead } else { 0 }
-    }
-
-    /// The description of a file cut from the packet of that number.
-    pub fn cut_from(&self, first: usize) -> Sound {
-        Sound { lead: self.lead_from(first), ..self.sound.clone() }
-    }
-
     fn read_track(track: &[u8], length: u64, frame: u32, movie: Option<u32>) -> Result<Option<Soundtrack>, Flaw> {
         let Some(Media { rate, tables, entry: (kind, entry) }) = read_media(track, b"soun")? else {
             return Ok(None);

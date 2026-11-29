@@ -564,16 +564,6 @@ fn sample_fits() {
 }
 
 #[test]
-fn cut_keeps_lead() {
-    let (mut writer, _) = Content::Sound(sound(), 0).begin();
-    (0..100).for_each(|_| writer.add_packet(10));
-    let track = read_sound(inside(&writer.finish().index, b"moov"), u64::MAX).unwrap();
-    assert_eq!([track.lead_from(0), track.lead_from(40)], [1024, 0], "a cut from a later packet keeps no lead");
-    assert_eq!(track.cut_from(0), sound(), "the first cut is the sound as it was written");
-    assert_eq!(track.cut_from(40), Sound { lead: 0, ..sound() });
-}
-
-#[test]
 fn interleaved_chunks() {
     let (mut writer, head) = Content::Video(track(), sound()).begin();
     assert_eq!((head.len(), &head[8..12]), (48, &b"isom"[..]));

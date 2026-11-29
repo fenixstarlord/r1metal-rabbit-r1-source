@@ -78,11 +78,6 @@ pub(crate) fn seconds(packets: usize, lead: usize, rate: u32) -> u64 {
     ((packets * FRAME).saturating_sub(lead) as u64).div_ceil(u64::from(rate.max(1)))
 }
 
-/// Whole seconds of `count` packets from packet `first`; only packet 0 has the lead to pass over.
-pub fn cut_seconds(track: &Soundtrack, first: usize, count: usize) -> u64 {
-    seconds(count, track.lead_from(first) as usize, track.sound.rate)
-}
-
 // The samples a track plays: its packets' less the lead, and no more than its edit lets be heard.
 pub(crate) fn track_samples(track: &Soundtrack) -> u64 {
     let packets = (track.packets.len() * FRAME).saturating_sub(track.sound.lead as usize) as u64;
@@ -343,7 +338,7 @@ mod tests {
     }
 
     #[test]
-    fn track_and_cut_seconds() {
+    fn track_samples_seconds() {
         use crate::codec::mp4::Sample;
         use crate::codec::mp4::Sound;
         let sound =
@@ -351,7 +346,6 @@ mod tests {
         let packets = vec![Sample { at: 0, bytes: 10, time: 0, is_key: true }; 100];
         let mut track = Soundtrack { sound, packets, heard: None };
         assert_eq!(track_seconds(&track), 3, "100 frames less the lead are 2.112 s, a second begun counted whole");
-        assert_eq!((cut_seconds(&track, 0, 47), cut_seconds(&track, 1, 47)), (1, 2));
         assert_eq!(track_samples(&track), 100 * 1024 - 1024);
         track.heard = Some(2 * 48_000);
         assert_eq!((track_samples(&track), track_seconds(&track)), (96_000, 2), "no more than the edit lets be heard");

@@ -54,7 +54,7 @@ The key file holds one line: the key as OpenAI issued it. Only a string shaped l
 - **Compression.** A JSON body posted to `/v1/responses` is compressed with zstd (`Content-Encoding: zstd`, `r1_funcore::codec::zstd`, RFC 8878) when that makes it smaller, unless it would shrink below a hundredth of its size (`MAX_RATIO`, OpenAI's limit). The compressor is r1metal's own: one frame per body, 128 KiB blocks, match finding with zstd level 3 parameters, Huffman-coded literals of at most 11 bits, predefined sequence distributions. The test `zstd_unpacks_frames` decompresses every test frame with the host's `zstd`, and `frame_hashes` holds each frame to the hash it had then.
 - **Answers.** An answer over HTTPS is read up to 4 MiB (`ANSWER_BYTES` in `r1_funcore::openai::request`), which the largest answer asked for, a redrawn photo in base64, would fill were its JPEG no smaller than its pixels; each event of an answer that streams is held to the same. One that holds more is read no further and fails this time (`check_length`, `Body::take`).
 - **Sessions.** `Session<S>` is a WebSocket with the key (`Session::reach`, over `Socket::reach`), carrying text messages (`Socket::next_message` with `Message::text`), with `S`, what its messages are made with. `Session::begin` sends the setup message and reads until a message of the kind that confirms (`live::SESSION_STARTED`, `aloud::SESSION_UPDATED`) or a refusal comes (`session_status` in `r1_funcore::openai::refusal`). A refused opening is `Refused`, or `Temporary` for 429 or 5xx (`Fault::from_refusal`). `ReadingSession` (`aloud.rs`) requests and cancels passages by response id. `Interpreter` (`live.rs`) streams microphone audio and hands delegated work back to the model. Both hand each service message, or the session's close, straight to the funcore state that reads it: `domain::aloud::reading::Reading::take_message` (audio, the response id, what was said, cost, refusal) and `domain::translator::session::Session::take_message` (audio, transcripts, billed seconds, end, refusal, other message types counted for the log); once close is requested no more audio goes up (`Session::piece`).
-- **Ledger.** Only the service files in this directory write the ledger (`Account::add`, which writes the file where what it was handed says it entered anything): an answer where it is read, the language model's work as its answer to the request or to a poll is read, whatever it came to, at what funcore says the answer cost (`summary::status_cost`, `Poll::cost`, a `summary::Cost` that `write::book` books) and as the entry funcore gives its kind of work (`summary::Work::entry`, `summary::RUNDOWN` for a day's rundown); a translator session and a reading aloud at their end, by their threads, as funcore counted them (`live::book_session`, `aloud::book_reading`); a note's count once its transcript is kept (`transcript::book_note`). A failed write is logged.
+- **Ledger.** Only the service files in this directory write the ledger (`Account::add`, which writes the file where what it was handed says it entered anything): an answer where it is read, the language model's work as its answer to the request or to a poll is read, whatever it came to, at what funcore says the answer cost (`summary::status_cost`, `Poll::cost`, a `summary::Cost` that `write::book` books) and as the entry funcore gives its kind of work (`summary::Work::entry`, `summary::RUNDOWN` for a day's rundown); a translator session and a reading aloud at their end, by their threads, as funcore counted them (`live::book_session`, `aloud::book_reading`); an old note's count when its transcript was kept before Speakr took the notes. A failed write is logged.
 
 ## The conversation's turns
 
@@ -74,7 +74,7 @@ All models are set in `r1_funcore::openai::models`; every caller reads them from
 | Use | Endpoint | Model and settings |
 |---|---|---|
 | Pixel cam | `POST /v1/images/edits`, multipart form | `gpt-image-2.5-flare`, quality `medium`, 1024x1024, JPEG at 90 |
-| Transcription | `POST /v1/audio/transcriptions`, multipart form: `model`, `stream` for the conversation, `prompt` when there are names to spell, the file as `note.m4a` (`audio/mp4`), at most 25 MB (`transcript::MAX_BYTES`) | `gpt-transcribe`, no effort or verbosity |
+| Transcription | `POST /v1/audio/transcriptions`, multipart form: `model`, `stream` for the conversation, `prompt` when there are names to spell, the file as `note.m4a` (`audio/mp4`) | `gpt-transcribe`, no effort or verbosity |
 | Summaries, rundowns, recollections, the conversation | `POST /v1/responses` with `instructions` and `input`; conversation turns over `wss://api.openai.com/v1/responses` | each use's language model and effort ([Language models](#language-models)), `gpt-6.1-terra` at `high` on a new device; verbosity `low` |
 | Signal's auto mode | `POST /v1/responses` in the background, as summaries are, without reasoning modules | its language model and effort, `gpt-6.1-terra` at `high` on a new device; verbosity `low` ([Signal](signal.md#auto-mode)) |
 | The browser's steps | `POST /v1/responses` in the background, as summaries are, with the web search among its `tools` (`summary::search_request`) | its language model and effort, `gpt-6.1-terra` at `high` on a new device; verbosity `low` ([Interface](interface.md#web)) |
@@ -98,7 +98,7 @@ Each use of the language model has a model and an effort of its own (`Task`, `Te
 |---|---|---|---|
 | the conversation (`Chat`) | `robot` | `CHAT MODEL`, `CHAT REASONING` | `gpt-6.1-terra`, `high` |
 | recollections (`Recollect`) | `recollection` | `RECOLLECTION MODEL`, `RECOLLECTION REASONING` | `gpt-6.1-terra`, `high` |
-| the summaries of notes and translations (`Summary`) | `notes` | `SUMMARIZE MODEL`, `SUMMARIZE REASONING` | `gpt-6.1-terra`, `high` |
+| the summaries of translations, and of notes written before Speakr took them (`Summary`) | `notes` | `SUMMARIZE MODEL`, `SUMMARIZE REASONING` | `gpt-6.1-terra`, `high` |
 | the day's rundowns (`News`) | `news` | `MODEL`, `REASONING` under the news' settings | `gpt-6.1-terra`, `high` |
 | auto mode's replies (`Auto`) | `auto` | `AUTO MODEL`, `AUTO REASONING` | `gpt-6.1-terra`, `high` |
 | the browser's steps, a request resolved or a page written (`Web`) | `web` | `MODEL`, `REASONING` under the web's settings | `gpt-6.1-terra`, `high` |
@@ -142,9 +142,9 @@ Costs use the service's own counts: `input_tokens` (of which `cached_tokens` and
 | 1 | month, local time |
 | 2 to 5 | pictures; their text-in, image-in and image-out tokens |
 | 6 | the month's total in millionths of a dollar, at the prices in force when each item was paid |
-| 7, 8 | notes with a complete, stored transcript; seconds of their audio transcribed, failed notes included |
-| 9, 10 | cost of pictures, cost of the notes' transcription |
-| 11, 12 | summaries of notes, cost |
+| 7, 8 | notes with a complete, stored transcript before Speakr took the notes; seconds of their audio transcribed, failed notes included |
+| 9, 10 | cost of pictures, cost of such a note's transcription |
+| 11, 12 | summaries of notes or translations, cost |
 | 13, 14 | rundowns, their cost with that of the requests for the rundowns, read by the language model with its web searches and said |
 | 15, 16 | translator sessions, cost |
 | 17, 18 | readings aloud of the news, cost |
@@ -166,10 +166,10 @@ Each field pair is a kind of `Kind` in `Kind`'s order; the cost screen groups th
 | Event | Adds |
 |---|---|
 | A picture's response is parsed, before the picture is saved; also a response without a picture that has token counts (`image::book_failed`, `Ledger::add_failed_picture`) | one picture and its cost |
-| A summary, a note's or a translation's (`Entry::summary`); a rundown of a day's edition (`Kind::Rundown`), so an edition adds one for each rundown made; a reply of Signal's auto mode (`write::write_auto_reply`, `Kind::Auto`); a step of the language model's for the browser, a request it resolved or a page it wrote (`write::write_page`, `Kind::Web`); a request to the bell the language model read (`write::write_bell_calls`, `Kind::Bell`); each also where it ended without text and has token counts or made a web search, as the answer that failed at once or the poll that found it failed is read (`Cost::book`, `Ledger::add_failed_work`); a translator session with a nonzero cost (`Ledger::add_session`) | one, and its cost; a step of the browser's costs its tokens and a cent for each web search among its answer's items (`summary::Cost`), one that came to nothing too |
-| A reading aloud with at least one billed passage, however many passages (`Reading::finish`), of its kind (`ReadingSource::ledger_kind`): the news, a note's summary, a translation's summary, what came on Signal, or the browser's page | one, and its cost |
-| A note's audio sent for transcription (a note over 20 minutes goes in pieces; `Subject::Note`, `Ledger::add_sound`) | seconds and cost to notes, no count |
-| A note's complete transcript is stored | one note, no cost |
+| A summary, a translation's or a note's written before Speakr took the notes (`Entry::summary`); a rundown of a day's edition (`Kind::Rundown`), so an edition adds one for each rundown made; a reply of Signal's auto mode (`write::write_auto_reply`, `Kind::Auto`); a step of the language model's for the browser, a request it resolved or a page it wrote (`write::write_page`, `Kind::Web`); a request to the bell the language model read (`write::write_bell_calls`, `Kind::Bell`); each also where it ended without text and has token counts or made a web search, as the answer that failed at once or the poll that found it failed is read (`Cost::book`, `Ledger::add_failed_work`); a translator session with a nonzero cost (`Ledger::add_session`) | one, and its cost; a step of the browser's costs its tokens and a cent for each web search among its answer's items (`summary::Cost`), one that came to nothing too |
+| A reading aloud with at least one billed passage, however many passages (`Reading::finish`), of its kind (`ReadingSource::ledger_kind`): the news, a translation's summary, what came on Signal, or the browser's page | one, and its cost |
+| A note's audio sent for transcription before Speakr took the notes (a note over 20 minutes went in pieces; `Subject::Note`, `Ledger::add_sound`) | seconds and cost to notes, no count |
+| A note's complete transcript stored before Speakr took the notes | one note, no cost |
 | A turn's first response | one turn, and its cost |
 | A turn's later responses, its transcription (`Subject::Conversation`), its voice, a recollection (`Entry::work(Kind::Chat)`, `Ledger::add_reading`) | cost to the conversation, no turn |
 | A web search of a conversation's answer, a failed one's too (`Answer::add_to_ledger`, `Kind::Search`) | one, and its cost |

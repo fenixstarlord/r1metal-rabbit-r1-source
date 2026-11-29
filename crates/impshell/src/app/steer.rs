@@ -16,6 +16,7 @@ use r1_funcore::domain::news::editor;
 use r1_funcore::domain::recording::to_asked_line;
 use r1_funcore::domain::router::{Asker, Order};
 use r1_funcore::domain::scribe;
+use r1_funcore::domain::shelf::Shelf;
 use r1_funcore::domain::signal::auto::Limits;
 use r1_funcore::domain::tunnel::Name;
 use r1_funcore::domain::voice::Bid;
@@ -30,7 +31,7 @@ use r1_funcore::input::{Event, to_event_text};
 use r1_funcore::logs::LineFile;
 use r1_funcore::ui::Action;
 use std::mem;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 enum Input {
     Event(Event),
@@ -132,6 +133,14 @@ impl App {
         }
         self.steer_pictures(home);
         self.steer_notes();
+        let notes = self.ui.note_uploads();
+        self.parts.speakr.ask_due(
+            notes.iter().map(|(stem, kept)| (stem.as_str(), kept.as_ref())),
+            self.ui.shelf() == Some(Shelf::Notes),
+            self.ui.settings().speakr_service,
+            self.ui.has_speakr_token() == Some(true),
+            Duration::from_nanos(now),
+        );
         self.steer_recording();
         self.steer_voices();
         self.steer_gatherings();

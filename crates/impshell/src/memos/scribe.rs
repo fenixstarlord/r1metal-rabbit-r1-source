@@ -1,7 +1,7 @@
 use crate::backlog::Worker;
 use crate::media::recording::SoundFile;
 use crate::openai::Account;
-use crate::openai::{transcript, write};
+use crate::openai::write;
 use crate::service::{Connection, Handle};
 use crate::storage::Data;
 use crate::sync::Board;
@@ -10,14 +10,14 @@ use crate::wifi::radio::{Hold, NetworkDown, Online};
 use crate::{clock, crypto, log};
 use r1_funcore::codec::aac;
 use r1_funcore::codec::http::READ_BYTES;
+use r1_funcore::domain::paper::names::{folder, sound_file};
 use r1_funcore::domain::scribe::state::{Model, Report, State};
-use r1_funcore::domain::scribe::{self, Desk, Entry, Extent};
+use r1_funcore::domain::scribe::{self, Desk, Entry};
 use r1_funcore::domain::speakr::{self, UploadOutcome, UploadStep};
 use r1_funcore::gfx::palette::Roles;
 use r1_funcore::openai::fault::Fault;
 use r1_funcore::openai::ledger::SummaryKind;
 use r1_funcore::openai::summary::Summary;
-use r1_funcore::openai::transcript::Subject;
 use std::io;
 use std::net::SocketAddrV4;
 use std::os::fd::RawFd;
@@ -50,41 +50,23 @@ impl Desk for EntryDesk<'_, '_> {
     type Sound = SoundFile;
     type Stay = NetworkDown;
 
-    fn open_sound(&mut self, stem: &str) -> Result<(SoundFile, Extent), Fault> {
+    fn open_sound(&mut self, stem: &str) -> Result<(SoundFile, u64), Fault> {
         let sound = super::sound_file(&self.shared.data, stem)?;
-        let track = &sound.track;
-        let extent = Extent {
-            packets: track.packets.len(),
-            rate: track.sound.rate,
-            bytes: sound.length,
-            seconds: aac::track_seconds(track),
-        };
-        Ok((sound, extent))
+        let seconds = aac::track_seconds(&sound.track);
+        Ok((sound, seconds))
     }
 
     fn hold(&mut self) -> Result<NetworkDown, Fault> {
         self.worker.ask(|slot| self.shared.account.keep_hold(slot))
     }
 
-    fn transcribe_whole(&mut self, sound: &SoundFile, down: &NetworkDown, seconds: u64) -> Result<String, Fault> {
-        let recording = (&sound.read_all()?[..], seconds);
-        transcript::transcribe(&self.shared.account, down, recording, (Subject::Note, ""), None)
-    }
-
-    fn transcribe_piece(
-        &mut self,
-        sound: &SoundFile,
-        down: &NetworkDown,
-        first: usize,
-        count: usize,
-    ) -> Result<String, Fault> {
-        let seconds = aac::cut_seconds(&sound.track, first, count);
-        let piece = sound.cut(first, count, sys::realtime_seconds())?;
-        transcript::transcribe(&self.shared.account, down, (&piece, seconds), (Subject::Note, ""), None)
-    }
-
-    fn book_note(&mut self) {
-        transcript::book_note(&self.shared.account);
+    fn delete_sound(&mut self, stem: &str) -> Result<(), Fault> {
+        self.shared
+            .data
+            .remove(&folder(SummaryKind::Note, stem), &sound_file(stem))
+            .map_err(|e| Fault::Temporary(e.to_string()))?;
+        log!("{}", speakr::to_deleted_sound_line(stem));
+        Ok(())
     }
 
     fn note_written(&mut self) {

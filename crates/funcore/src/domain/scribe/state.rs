@@ -21,6 +21,7 @@ pub enum Model {
 #[derive(Clone, PartialEq, Eq, Debug, Default)]
 pub struct Report {
     writing: Option<Entry>,
+    uploading: Option<Entry>,
     summing: Option<Entry>,
     pub has_changed: bool,
     /// Entries that got what they lacked.
@@ -34,6 +35,10 @@ impl Report {
         let [writing, summing] = [&self.writing, &self.summing]
             .map(|entry| entry.as_ref().filter(|entry| entry.0 == kind).map(|entry| entry.1.as_str()));
         (writing, summing)
+    }
+
+    pub(crate) fn uploading_of(&self, kind: SummaryKind) -> Option<&str> {
+        self.uploading.as_ref().filter(|entry| entry.0 == kind).map(|entry| entry.1.as_str())
     }
 }
 
@@ -110,8 +115,10 @@ impl State {
 
     /// Takes the report, with the entry each model has.
     pub fn take_report(&mut self) -> Report {
-        let (writing, summing) = (self.entry_with(Model::Writing), self.entry_with(Model::Summing));
-        Report { writing, summing, ..core::mem::take(&mut self.report) }
+        let writing = self.entry_with(Model::Writing);
+        let uploading = self.entry_with(Model::Uploading);
+        let summing = self.entry_with(Model::Summing);
+        Report { writing, uploading, summing, ..core::mem::take(&mut self.report) }
     }
 }
 

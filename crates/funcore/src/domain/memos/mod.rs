@@ -4,9 +4,12 @@ pub mod state;
 pub mod work;
 
 use super::news::topics;
-use super::paper::names::{directory, edition_folder, folder, rundown_file, rundown_name, summary_file, words_file};
+use super::paper::names::{
+    directory, edition_folder, folder, rundown_file, rundown_name, sound_file, speakr_file, summary_file, words_file,
+};
 use super::paper::sheet;
 use super::shelf::Shelf;
+use super::speakr::{self, Kept};
 use super::tally::Tally;
 use crate::openai::ledger::SummaryKind;
 use crate::storage::paths::Listed;
@@ -45,6 +48,10 @@ pub struct Memo {
     pub stem: String,
     /// A note's length.
     pub seconds: u64,
+    /// Whether a note's sound is still on the partition.
+    pub has_sound: bool,
+    /// The note's kept upload, where Speakr has it.
+    pub kept: Option<Kept>,
     /// The transcript as Markdown; a day's words as read.
     pub words: Option<String>,
     /// The summary as Markdown; a day's recollection; a fact's text.
@@ -138,12 +145,39 @@ fn list_entries(
         lengths.keep_only(&stems);
     }
     let visible = stems.into_iter().rev().filter(|stem| Some(stem.as_str()) != recording);
-    let to_memo = |stem: String| {
-        let length = if kind == SummaryKind::Note { lengths.seconds_of(&stem, &mut seconds).unwrap_or(0) } else { 0 };
-        let (words, summary) = (read_words(&mut files, kind, &stem), read_summary(&mut files, kind, &stem));
-        Memo { stem, seconds: length, words, summary, rundowns: Vec::new() }
+    let mut to_memo = |stem: String| {
+        let place = folder(kind, &stem);
+        let (has_sound, kept) = if kind == SummaryKind::Note {
+            let has_sound = files.has(&place, &sound_file(&stem)).unwrap_or(false);
+            let kept = files
+                .read(&place, &speakr_file(&stem))
+                .ok()
+                .flatten()
+                .and_then(|bytes| String::from_utf8(bytes).ok())
+                .and_then(|text| speakr::parse_kept(&text));
+            (has_sound, kept)
+        } else {
+            (true, None)
+        };
+        let length = if kind == SummaryKind::Note {
+            let from_sound = if has_sound { lengths.seconds_of(&stem, &mut seconds) } else { None };
+            from_sound.or_else(|| kept.as_ref().and_then(|kept| kept.seconds)).unwrap_or(0)
+        } else {
+            0
+        };
+        let (words, summary) = if kind == SummaryKind::Note {
+            (None, None)
+        } else {
+            (read_words(&mut files, kind, &stem), read_summary(&mut files, kind, &stem))
+        };
+        Memo { stem, seconds: length, has_sound, kept, words, summary, rundowns: Vec::new() }
     };
-    visible.map(to_memo).collect()
+    visible
+        .filter_map(|stem| {
+            let memo = to_memo(stem);
+            (kind != SummaryKind::Note || memo.has_sound || memo.kept.is_some()).then_some(memo)
+        })
+        .collect()
 }
 
 // The names of the rundowns a day's edition holds, the two a new device has first, then by name.
@@ -173,7 +207,7 @@ pub fn read_rundowns(files: &mut impl Files, day: &str) -> Vec<(String, String)>
 fn list_editions(days: Vec<String>, mut files: impl Files) -> Vec<Memo> {
     let to_memo = |day: String| {
         let rundowns = read_rundowns(&mut files, &day);
-        Memo { stem: day, seconds: 0, words: None, summary: None, rundowns }
+        Memo { stem: day, seconds: 0, has_sound: true, kept: None, words: None, summary: None, rundowns }
     };
     days.into_iter().rev().map(to_memo).collect()
 }
@@ -218,8 +252,9 @@ mod tests {
         let mut lookups = Vec::new();
         let place = "audio/notes/20261011_100000";
         let mut sheets = disk(&[
-            (place, "20261011_100000_transcript.md", "# Note\n\n---\n\nWords.\n"),
-            (place, "20261011_100000_summary.md", "Summed."),
+            (place, "20261011_100000.m4a", ""),
+            (place, "20261011_100000_speakr.txt", "id 7\nstatus PENDING\nseconds 41\n"),
+            ("audio/notes/20261010_100000", "20261010_100000_speakr.txt", "id 8\nstatus COMPLETED\n"),
         ]);
         let entries = list_entries(
             SummaryKind::Note,
@@ -229,27 +264,33 @@ mod tests {
             &mut sheets,
             |stem| {
                 lookups.push(String::from(stem));
-                (stem != "20261010_100000").then_some(42)
+                (stem == "20261011_100000").then_some(42)
             },
         );
         assert_eq!(
-            entries.iter().map(|memo| (memo.stem.as_str(), memo.seconds)).collect::<Vec<_>>(),
-            [("20261011_100000", 42), ("20261010_100000", 0)]
+            entries.iter().map(|memo| (memo.stem.as_str(), memo.seconds, memo.has_sound)).collect::<Vec<_>>(),
+            [("20261011_100000", 42, true), ("20261010_100000", 0, false)],
+            "a note is found by its sound or by its kept upload; a length without its sound is its upload's, or unknown"
         );
         assert_eq!(
             (entries[0].words.as_deref(), entries[0].summary.as_deref()),
-            (Some("Words."), Some("Summed.")),
-            "each sheet without its head"
+            (None, None),
+            "the R1 keeps no note's text"
         );
-        assert_eq!((&entries[1].words, &entries[1].summary), (&None, &None), "a sheet that is not there is none");
+        assert_eq!(
+            entries[0].kept.as_ref().map(|kept| (kept.id, kept.seconds)),
+            Some((7, Some(41))),
+            "the kept upload is listed too"
+        );
+        assert_eq!(entries[1].kept.as_ref().map(|kept| kept.id), Some(8));
         assert_eq!(lengths.seconds_of("20261011_100000", |_| panic!("it is kept")), Some(42));
         lengths.keep_only(&stems(&["20261010_100000"]));
         assert_eq!(lengths.seconds_of("20261011_100000", |_| Some(7)), Some(7));
         let no_seconds = |_: &str| panic!("no length");
         let talks = list_entries(SummaryKind::Talk, stems(&["t"]), None, &mut lengths, &mut sheets, no_seconds);
-        assert_eq!((talks[0].seconds, &talks[0].words), (0, &None));
+        assert_eq!((talks[0].seconds, &talks[0].words, talks[0].has_sound), (0, &None, true));
         assert_eq!(lengths.seconds_of("20261011_100000", |_| None), Some(7));
-        assert_eq!(lookups, ["20261011_100000", "20261010_100000"]);
+        assert_eq!(lookups, ["20261011_100000"]);
     }
 
     #[test]
@@ -266,6 +307,8 @@ mod tests {
         let edition = |day: &str, rundowns: &[(&str, &str)]| Memo {
             stem: day.into(),
             seconds: 0,
+            has_sound: true,
+            kept: None,
             summary: None,
             words: None,
             rundowns: rundowns.iter().map(|(name, text)| (String::from(*name), String::from(*text))).collect(),

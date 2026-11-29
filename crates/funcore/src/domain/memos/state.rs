@@ -167,7 +167,15 @@ mod tests {
         state.set_wanted(Some(Shelf::Notes), 2, (true, 5));
         work.begin_round(state.take_round(&work).unwrap());
         assert!(work.take_recount());
-        let notes = vec![Memo { stem: "a".into(), seconds: 3, words: None, summary: None, rundowns: Vec::new() }];
+        let notes = vec![Memo {
+            stem: "a".into(),
+            seconds: 3,
+            has_sound: true,
+            kept: None,
+            words: None,
+            summary: None,
+            rundowns: Vec::new(),
+        }];
         let recording = || Some(String::from("n"));
         let report =
             |listing, cause| Report { listing, recording: recording(), kept_count: 1, cause, ..Report::default() };

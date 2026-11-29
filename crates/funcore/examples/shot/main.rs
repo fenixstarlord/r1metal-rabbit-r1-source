@@ -210,8 +210,8 @@ const SCREENS: [(&str, &[Step]); 102] = [
     ("rundown", &[TO_RUNDOWNS[0], TO_RUNDOWNS[1], TO_RUNDOWNS[2], TO_RUNDOWNS[3], Lines(3)]),
     (RUNDOWN_DELETION, &TO_RUNDOWNS),
     ("settings", &[Open("SETTINGS")]),
-    ("notes", &[Open("MIC"), Open("AUDIO NOTE")]),
-    ("note", &[Open("MIC"), Open("AUDIO NOTE"), Lines(1)]),
+    ("notes", &[Open("SPEAKR")]),
+    ("note", &[Open("SPEAKR"), Lines(1)]),
     ("power", &[Open("SETTINGS"), Open("POWER")]),
     ("pictures", &[Open("CAMERA"), Open("PICTURES")]),
     ("themes", &[Open("SETTINGS"), Open("THEMES")]),
@@ -245,8 +245,8 @@ const SCREENS: [(&str, &[Step]); 102] = [
     ("clock", &[Open("SETTINGS"), Open("CLOCK")]),
     ("clock hour", &[Open("SETTINGS"), Open("CLOCK"), Lines(0)]),
     ("clock month", &[Open("SETTINGS"), Open("CLOCK"), Lines(0), Lines(0), Lines(0), Lines(0)]),
-    ("translations", &[Open("MIC"), Open("TRANSLATOR")]),
-    ("translator", &[Open("MIC"), Open("TRANSLATOR"), Lines(0)]),
+    ("translations", &[Open("TRANSLATOR")]),
+    ("translator", &[Open("TRANSLATOR"), Lines(0)]),
     ("news", &[Open("NEWS")]),
     ("reader", &[Open("NEWS"), Lines(0), Lines(0)]),
     ("link", &[Open("SIGNAL")]),
@@ -290,8 +290,8 @@ const SCREENS: [(&str, &[Step]); 102] = [
     ("about chosen", &[Open("SETTINGS"), Stand("ABOUT")]),
     ("photo chosen", &[Open("CAMERA"), Stand("PHOTO")]),
     ("pictures chosen", &[Open("CAMERA"), Stand("PICTURES")]),
-    ("notes chosen", &[Open("MIC"), Stand("AUDIO NOTE")]),
-    ("translations chosen", &[Open("MIC"), Stand("TRANSLATOR")]),
+    ("notes chosen", &[Stand("SPEAKR")]),
+    ("translations chosen", &[Stand("TRANSLATOR")]),
     ("signal chosen", &[Stand("SIGNAL")]),
     ("calls chosen", &[Stand("CALLS")]),
     ("news chosen", &[Stand("NEWS")]),
@@ -795,11 +795,13 @@ fn known_entries() -> Vec<known::Entry> {
 }
 
 fn fake_notes() -> Vec<Memo> {
-    let memo = |(stem, seconds, words, summary): (&str, u64, Option<&str>, Option<&str>)| Memo {
+    let memo = |(stem, seconds, _words, _summary): (&str, u64, Option<&str>, Option<&str>)| Memo {
         stem: stem.into(),
         seconds,
-        words: words.map(String::from),
-        summary: summary.map(String::from),
+        has_sound: true,
+        kept: None,
+        words: None,
+        summary: None,
         rundowns: Vec::new(),
     };
     NOTES.map(memo).into()
@@ -808,7 +810,7 @@ fn fake_notes() -> Vec<Memo> {
 // A day's edition of those rundowns, each with that text.
 fn fake_edition(names: &[&str], text: &str) -> Memo {
     let rundowns = names.iter().map(|name| (String::from(*name), String::from(text))).collect();
-    Memo { stem: NEWS_DAY.into(), seconds: 0, words: None, summary: None, rundowns }
+    Memo { stem: NEWS_DAY.into(), seconds: 0, has_sound: true, kept: None, words: None, summary: None, rundowns }
 }
 
 fn roll(out: &str, kind: Kind, count: usize, timing: (u64, u64, usize), script: &[&str]) {
@@ -874,7 +876,7 @@ fn clock(out: &str, timing: (u64, u64, usize), script: &[&str]) {
 
 fn notes(out: &str, timing: (u64, u64, usize), script: &[&str]) {
     let mut ui = new_ui();
-    let now = walk(&mut ui, &["MIC", "AUDIO NOTE"]);
+    let now = walk(&mut ui, &["SPEAKR"]);
     list(&mut ui, Shelf::Notes, fake_notes(), now);
     let (mut is_recording, mut playing_stem): (bool, Option<String>) = (false, None);
     let keeper = move |ui: &mut Ui, at: u64| {
@@ -912,7 +914,7 @@ fn news(out: &str, file: &str, timing: (u64, u64, usize), script: &[&str]) {
 
 fn talk(out: &str, timing: (u64, u64, usize), script: &[&str]) {
     let mut ui = new_ui();
-    let now = walk(&mut ui, &["MIC", "TRANSLATOR"]);
+    let now = walk(&mut ui, &["TRANSLATOR"]);
     list(&mut ui, Shelf::Talks, Vec::new(), now);
     let now = run_to_rest(&mut ui, now);
     click(&mut ui, now);
@@ -972,7 +974,15 @@ fn serve_all(ui: &mut Ui, now: u64) {
         ui.take_signal_report(fake_signal(Some(peer)), now);
     }
     list(ui, Shelf::Notes, fake_notes(), now);
-    let talk = Memo { stem: "20261015_101500".into(), seconds: 250, words: None, summary: None, rundowns: Vec::new() };
+    let talk = Memo {
+        stem: "20261015_101500".into(),
+        seconds: 250,
+        has_sound: true,
+        kept: None,
+        words: None,
+        summary: None,
+        rundowns: Vec::new(),
+    };
     list(ui, Shelf::Talks, vec![talk], now);
     list(ui, Shelf::News, vec![fake_edition(&["news", "finance", "motorsport"], MEETING)], now);
     if let Some(number) = ui.cost_request() {

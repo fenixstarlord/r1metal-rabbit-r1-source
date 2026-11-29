@@ -42,7 +42,7 @@
 | `rundown` pool | hold the network for the battery rundown's pings; stay for the next | lowest |
 | `magic`, three | send photos to the pixel cam's model; [Camera](../app/camera.md#pixel-cam) | lowest |
 | `cost`, `about` | collect their screen's lines on each request | ordinary |
-| `notes`, `scribe`, `translator`, `aloud` | record and play notes, transcribe and summarise them, run the translator, read text aloud; [Audio](../app/audio.md) | lowest |
+| `notes`, `scribe`, `translator`, `aloud` | record and play notes, upload them to Speakr, summarise translations, run the translator, read text aloud; [Audio](../app/audio.md) | lowest |
 | `chat`, `turns`, `recall` | the conversation; [Chat](../app/chat.md) | lowest |
 | `news`, plus one `feed` per feed and one `rundown` per rundown while gathering | the daily edition; [News](../app/news.md) | lowest |
 | `rundowns`, `rundowns asked`, plus one `feed` per feed a request adds while it is read | record a request said on the rundowns' list into memory; write it down, have the language model read it into the changes it asks, and read the feeds they add; [News](../app/news.md#requests) | lowest |

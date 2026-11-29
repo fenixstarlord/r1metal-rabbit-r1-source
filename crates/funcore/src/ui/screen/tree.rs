@@ -158,7 +158,7 @@ const PHOTO: Node = screen(scene::PHOTO, icon!("camera"), Destination::PhotoCame
 const VIDEO: Node = screen(scene::VIDEO, icon!("videocam"), Destination::VideoCamera);
 const PICTURES: Node = screen(scene::PICTURES, icon!("image"), Destination::Pictures);
 const VIDEOS: Node = screen(scene::VIDEOS, icon!("movie"), Destination::Videos);
-const AUDIO_NOTE: Node = screen(scene::AUDIO_NOTE, NOTES_ICON, Destination::Notes);
+const SPEAKR: Node = screen(scene::SPEAKR, icon!("interpreter_mode"), Destination::Notes);
 const TRANSLATOR: Node = screen(scene::TRANSLATOR, TRANSLATE_ICON, Destination::Translations);
 const NEWS: Node = screen(scene::NEWS, NEWS_ICON, Destination::News);
 const WEB: Node = screen(scene::WEB, WEB_ICON, Destination::Web);
@@ -273,19 +273,19 @@ const SETTINGS: [Node; 15] = [
     Node { presence: Presence::Never, ..leaf(scene::ROBOT, DRAWING, Use::Robot) },
 ];
 const CAMERA: Node = menu(Menu::Camera, CAMERA_ICON, &[PHOTO, VIDEO, PICTURES, VIDEOS]);
-const MIC: [Node; 2] = [AUDIO_NOTE, TRANSLATOR];
 
-pub(in crate::ui) const TREE: [Node; 11] = [
+pub(in crate::ui) const TREE: [Node; 12] = [
     CHAT,
     SESSIONS,
+    SPEAKR,
     SIGNAL,
     CALLS,
     CAMERA,
-    menu(Menu::Microphone, icon!("mic"), &MIC),
     NEWS,
     WEB,
     BELL,
     POKEDEX,
+    TRANSLATOR,
     menu(Menu::Settings, icon!("settings"), &SETTINGS),
 ];
 pub(in crate::ui) const SUGGESTED: [Node; 4] = [PHOTO, PICTURES, NEWS, branch(scene::EVERYTHING, icon!("apps"), &TREE)];
@@ -935,5 +935,31 @@ impl Ui {
         self.deal_menu();
         self.deal_settings();
         actions.iter().any(|action| self.does_line_show(|content| content.runs(*action)))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn place(name: &str) -> usize {
+        TREE.iter().position(|node| node.name == name).expect(name)
+    }
+
+    #[test]
+    fn speakr_takes_the_notes_place() {
+        assert_eq!(place(scene::SPEAKR), place(scene::SESSIONS) + 1, "SPEAKR stands right after SESSIONS");
+        assert!(matches!(TREE[place(scene::SPEAKR)].content, Content::Action(Use::Open(Destination::Notes))));
+    }
+
+    #[test]
+    fn translator_stands_before_settings() {
+        assert_eq!(place(scene::TRANSLATOR) + 1, place(scene::SETTINGS), "TRANSLATOR stands right before SETTINGS");
+    }
+
+    #[test]
+    fn no_microphone_menu() {
+        assert!(TREE.iter().all(|node| node.name != "MIC" && node.name != scene::AUDIO_NOTE));
+        assert!(!TREE.iter().any(|node| matches!(node.content, Content::Level(_)) && node.name == "MIC"));
     }
 }

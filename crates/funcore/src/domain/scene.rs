@@ -14,7 +14,7 @@ pub(crate) const PHOTO: &str = "PHOTO";
 pub(crate) const VIDEO: &str = "VIDEO";
 pub(crate) const PICTURES: &str = "PICTURES";
 pub(crate) const VIDEOS: &str = "VIDEOS";
-pub(super) const MIC: &str = "MIC";
+pub(crate) const SPEAKR: &str = "SPEAKR";
 pub(crate) const AUDIO_NOTE: &str = "AUDIO NOTE";
 pub(crate) const TRANSLATOR: &str = "TRANSLATOR";
 pub(crate) const NEWS: &str = "NEWS";
@@ -203,8 +203,8 @@ const fn kind_word(kind: Kind) -> &'static str {
     }
 }
 
-// The plural and singular names of a shelf's entries.
-pub(crate) const fn shelf_names(shelf: Shelf) -> (&'static str, &'static str) {
+// The plural and singular names a shelf's entries are counted by.
+pub(crate) const fn shelf_count_names(shelf: Shelf) -> (&'static str, &'static str) {
     match shelf {
         Shelf::Notes => (NOTES, "NOTE"),
         Shelf::Talks => ("TRANSLATIONS", "TRANSLATION"),
@@ -212,6 +212,12 @@ pub(crate) const fn shelf_names(shelf: Shelf) -> (&'static str, &'static str) {
         Shelf::Facts => (MEMORY, "FACT"),
         Shelf::Days => (DAYS, "DAY"),
     }
+}
+
+// The plural and singular names of a shelf's entries.
+pub(crate) const fn shelf_names(shelf: Shelf) -> (&'static str, &'static str) {
+    let (plural, singular) = shelf_count_names(shelf);
+    (if matches!(shelf, Shelf::Notes) { SPEAKR } else { plural }, singular)
 }
 
 const fn keys_word(is_typing: bool) -> &'static str {
@@ -301,7 +307,7 @@ mod tests {
             (Scene::Share(NEWS), ("SHARE", "NEWS")),
             (Scene::Power, ("POWER", "")),
             (Scene::About, ("ABOUT", "")),
-            (Scene::Entries(Shelf::Notes), ("NOTES", "")),
+            (Scene::Entries(Shelf::Notes), ("SPEAKR", "")),
             (Scene::Entries(Shelf::Talks), ("TRANSLATIONS", "")),
             (Scene::Entries(Shelf::News), ("NEWS", "")),
             (Scene::Entries(Shelf::Facts), ("MEMORY", "")),
