@@ -70,12 +70,15 @@ impl Queue {
         })
     }
 
-    /// The answer to a check: its line as data where it passed, as a refusal where it did not; none where the port hung up meanwhile.
+    /// The answer to a check: its line as data and the answer's end where it passed, as a refusal where it did not; none where the port hung up meanwhile.
     pub fn take_check_answer(&mut self, outcome: &Result<String, String>) -> Option<Reply> {
         self.take_answer().then(|| {
             let mut reply = Reply::default();
             match outcome {
-                Ok(line) => reply.data(line),
+                Ok(line) => {
+                    reply.data(line);
+                    reply.ok();
+                }
                 Err(reason) => {
                     reply.err(reason);
                 }
@@ -153,7 +156,11 @@ mod tests {
         queue.begin_wait();
         let answer =
             queue.take_check_answer(&Ok("service ok in 1 ms, key accepted in 1 ms".into())).expect("the host waits");
-        assert_eq!(answer.bytes(), b"> service ok in 1 ms, key accepted in 1 ms\r\n");
+        assert_eq!(
+            answer.bytes(),
+            b"> service ok in 1 ms, key accepted in 1 ms\r\nok\r\n",
+            "a check that passed tells its line and ends"
+        );
         queue.begin_wait();
         let answer = queue.take_check_answer(&Err("key refused".into())).expect("the host waits");
         assert_eq!(answer.bytes(), b"err key refused\r\n", "a check that failed is refused");
