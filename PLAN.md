@@ -205,6 +205,13 @@ everything else running, and the next press turns it on; standby's own timeout t
 before. A click waits 0.3 s for a second before it acts, to be made shorter once tried (owner,
 2026-11-28). Check: a double click darkens the screen on any screen, on battery and on a cable, and a
 single click still acts after the wait.
+Passed on the R1 2026-11-28 and 2026-11-29, checked by the owner. A photo taken with a touch on the robot
+in the camera's viewfinder went to Hermes, its first words after 21.9 s with two tools. On the fixed build,
+a photo taken with the button in the chat's viewfinder came back to the conversation as a paper clip and
+went with the next spoken message, the first words after 20.8 s with one tool; Hermes described it. The
+cross let go of a waiting photo, the next message going without it. A sent photo's paper clip opened after
+the R1 restarted. A double click darkened the screen on battery and on a cable, and a single click acted
+after its wait.
 
 **5. Notes to Speakr**
 The owner sets up the Speakr site's router as in phase 1, step 1, for Speakr's port. The Speakr tunnel
