@@ -135,6 +135,7 @@ impl App {
         self.steer_voices();
         self.steer_gatherings();
         self.steer_router();
+        self.steer_tunnel();
         self.steer_radio();
         self.steer_tilt();
         if self.is_pacing.change(self.ui.is_pacing()).is_some() {
@@ -306,6 +307,13 @@ impl App {
         let handed = self.host.requests.tunnel.take().map(|config| Order::Keep(config, Asker::Console));
         for order in self.ui.take_router_order().into_iter().chain(handed) {
             self.parts.router.ask(order);
+        }
+    }
+
+    fn steer_tunnel(&mut self) {
+        self.parts.tunnel.want(self.ui.tunnel_service());
+        if let Some(order) = self.host.requests.tunnel_order.take() {
+            self.parts.tunnel.ask(order);
         }
     }
 

@@ -69,6 +69,7 @@ impl App {
             Source::Keys => self.serve_keys(now, pass),
             Source::Radio => self.serve_radio(now),
             Source::Router => self.serve_router(now, pass),
+            Source::Tunnel => self.serve_tunnel(pass),
             Source::Cell => {
                 if let Some(status) = self.parts.modem.latest().status {
                     self.cycle.note_change(self.ui.set_modem(status));
@@ -265,6 +266,15 @@ impl App {
         self.cycle.note_change(self.ui.take_router_report(&report, now));
         // What the console handed over is answered there; what the window read, the interface took above.
         if let Some((Asker::Console, result)) = report.store {
+            pass.add_power(self.host.answer_keep(result, &mut self.ui, self.parts.modem.is_usable()));
+        }
+    }
+
+    fn serve_tunnel(&mut self, pass: &mut Pass) {
+        let report = self.parts.tunnel.latest();
+        self.ui.take_tunnel_report(&report);
+        // A config the console handed over is answered there; the window keeps the router's config alone.
+        if let Some(result) = report.store {
             pass.add_power(self.host.answer_keep(result, &mut self.ui, self.parts.modem.is_usable()));
         }
     }

@@ -4,18 +4,17 @@ use crate::crypto::Library;
 use crate::net::{dial, names};
 use crate::storage::Data;
 use crate::sync::Board;
-use crate::sys::{self, Epoll, Wake, iface};
+use crate::sys::{Epoll, Wake, clocks, drain, iface, send};
 use crate::wifi::radio::{Hold, NetworkDown, Online};
 use crate::{log, usb};
 use r1_funcore::cell::link::OWN_INTERFACE;
 use r1_funcore::domain::router::{Answer, DIRECTORY, Machine, Order, Report, State, Step, read_kept};
-use r1_funcore::net::MTU;
 use r1_funcore::net::ipv6::OFF_WRITES;
 use r1_funcore::net::wireguard::config::{Config, FILE};
 use std::ffi::CString;
 use std::fs::File;
 use std::io;
-use std::net::{SocketAddr, UdpSocket};
+use std::net::UdpSocket;
 use std::os::fd::{AsRawFd, OwnedFd, RawFd};
 use std::sync::Arc;
 use std::thread;
@@ -42,49 +41,9 @@ impl Shared {
     }
 }
 
-fn clocks() -> (Duration, Duration) {
-    (Duration::from_nanos(sys::boottime_ns()), Duration::from_millis(sys::realtime_ms()))
-}
-
-// Writes a packet where it goes; one there is no room for now is dropped, as a link drops it.
-fn send(fd: RawFd, packet: &[u8], target: &str) {
-    let written = sys::check_count(unsafe { libc::write(fd, packet.as_ptr().cast(), packet.len()) });
-    if let Err(e) = written
-        && e.kind() != io::ErrorKind::WouldBlock
-        && e.raw_os_error() != Some(libc::ENOBUFS)
-    {
-        log!("router: a packet for {target}: {e}");
-    }
-}
-
-// Reads what a descriptor that never waits holds, a packet a call, and hands each on; a read that fails ends it, and is told unless nothing is left to read.
-fn drain(fd: RawFd, source: &str, mut take: impl FnMut(&[u8])) {
-    // Room for the largest packet of a link and its head.
-    let mut packet = [0u8; MTU + sys::PAGE];
-    loop {
-        match sys::check_count(unsafe { libc::read(fd, packet.as_mut_ptr().cast(), packet.len()) }) {
-            Ok(count) => take(&packet[..count]),
-            Err(e) if e.kind() == io::ErrorKind::WouldBlock => return,
-            Err(e) => return log!("router: reading {source}: {e}"),
-        }
-    }
-}
-
 fn read_config(data: &Data) -> Option<Config> {
     let text = data.text(DIRECTORY, FILE).inspect_err(|e| log!("router: reading the tunnel's config: {e}")).ok()??;
     read_kept(&text).inspect_err(|line| log!("{line}")).ok()
-}
-
-// Opens a socket toward the first of the peer's addresses the kernel has a way to.
-fn connect(addresses: &[SocketAddr]) -> io::Result<UdpSocket> {
-    let mut failure = io::Error::from(io::ErrorKind::NotFound);
-    for address in addresses {
-        match dial::open_datagrams(address) {
-            Ok(socket) => return Ok(socket),
-            Err(e) => failure = e,
-        }
-    }
-    Err(failure)
 }
 
 struct Worker<'a> {
@@ -187,20 +146,23 @@ impl Worker<'_> {
                     Err(e) => log!("router: reading the host's link: {e}"),
                 }
             }
-            HOST => drain(self.host.as_raw_fd(), "the host's link", |frame| {
+            HOST => drain(self.host.as_raw_fd(), TAG, "the host's link", |frame| {
                 machine.take_frame(&Library, frame, now, utc);
             }),
-            OWN => drain(self.own.as_raw_fd(), "the device's own packets", |packet| machine.take_own(packet, now)),
+            OWN => drain(self.own.as_raw_fd(), TAG, "the device's own packets", |packet| {
+                machine.take_own(packet, now);
+            }),
             DOWN => machine.take_down(&Library, now),
             LTE => {
                 let lte = self.lte.as_ref().map(AsRawFd::as_raw_fd);
-                lte.into_iter()
-                    .for_each(|lte| drain(lte, "the modem's interface", |packet| machine.take_lte(packet, now)));
+                lte.into_iter().for_each(|lte| {
+                    drain(lte, TAG, "the modem's interface", |packet| machine.take_lte(packet, now));
+                });
             }
             _ => {
                 let peer = self.peer.as_ref().map(AsRawFd::as_raw_fd);
                 peer.into_iter().for_each(|peer| {
-                    drain(peer, "the tunnel's socket", |datagram| {
+                    drain(peer, TAG, "the tunnel's socket", |datagram| {
                         machine.take_datagram(&Library, datagram, now, utc);
                     });
                 });
@@ -237,13 +199,13 @@ impl Worker<'_> {
                 }
             }
             Step::Close => self.close(),
-            Step::ToHost(frame) => send(self.host.as_raw_fd(), &frame, "the host"),
-            Step::ToOwn(packet) => send(self.own.as_raw_fd(), &packet, "the device itself"),
+            Step::ToHost(frame) => send(self.host.as_raw_fd(), &frame, TAG, "the host"),
+            Step::ToOwn(packet) => send(self.own.as_raw_fd(), &packet, TAG, "the device itself"),
             Step::ToLte(packet) => {
-                self.lte.iter().for_each(|lte| send(lte.as_raw_fd(), &packet, "the modem's interface"));
+                self.lte.iter().for_each(|lte| send(lte.as_raw_fd(), &packet, TAG, "the modem's interface"));
             }
             Step::ToPeer(datagram) => {
-                self.peer.iter().for_each(|peer| send(peer.as_raw_fd(), &datagram, "the tunnel's peer"));
+                self.peer.iter().for_each(|peer| send(peer.as_raw_fd(), &datagram, TAG, "the tunnel's peer"));
             }
             Step::Translate => self.spawn("router translation", |shared, hold| {
                 let found = dial::find_translation(hold.down()).map_err(|e| e.to_string());
@@ -255,7 +217,7 @@ impl Worker<'_> {
             }),
             Step::Connect(addresses) => {
                 self.disconnect();
-                let connected = connect(&addresses).and_then(|peer| {
+                let connected = dial::open_datagrams_to(&addresses).and_then(|peer| {
                     self.epoll.add(peer.as_raw_fd(), PEER)?;
                     self.peer = Some(peer);
                     Ok(())
@@ -406,19 +368,19 @@ mod tests {
     fn peer_first_reachable_address() {
         let listener = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
         let address = listener.local_addr().unwrap();
-        let peer = connect(&[address]).unwrap();
+        let peer = dial::open_datagrams_to(&[address]).unwrap();
         peer.send(b"word").unwrap();
         let mut word = [0u8; 8];
         assert_eq!(listener.recv(&mut word).unwrap(), 4, "a datagram for the peer reaches it");
         let mut count = 0;
-        drain(peer.as_raw_fd(), "the peer", |_| count += 1);
+        drain(peer.as_raw_fd(), TAG, "the peer", |_| count += 1);
         assert_eq!(count, 0, "a socket that holds nothing gives nothing, and does not wait");
         listener.send_to(b"answer", peer.local_addr().unwrap()).unwrap();
         let mut answers = Vec::new();
         while answers.is_empty() {
-            drain(peer.as_raw_fd(), "the peer", |datagram| answers.push(datagram.to_vec()));
+            drain(peer.as_raw_fd(), TAG, "the peer", |datagram| answers.push(datagram.to_vec()));
         }
         assert_eq!(answers, [b"answer".to_vec()], "what the peer sends is read whole, a datagram a call");
-        assert_eq!(connect(&[]).map(drop).map_err(|e| e.kind()), Err(io::ErrorKind::NotFound));
+        assert_eq!(dial::open_datagrams_to(&[]).map(drop).map_err(|e| e.kind()), Err(io::ErrorKind::NotFound));
     }
 }

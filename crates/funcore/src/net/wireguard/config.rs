@@ -7,7 +7,7 @@ use crate::base::lines::value;
 use crate::crypto::{KEY_BYTES, X25519};
 use alloc::format;
 use alloc::string::String;
-use core::net::Ipv4Addr;
+use core::net::{IpAddr, Ipv4Addr, SocketAddr};
 use core::time::Duration;
 
 /// The file a kept config lies in.
@@ -73,6 +73,11 @@ impl Endpoint {
         let host = host.strip_prefix('[').and_then(|host| host.strip_suffix(']')).unwrap_or(host);
         let is_plain = !host.is_empty() && !host.contains(char::is_whitespace);
         is_plain.then(|| Some(Endpoint { host: host.into(), port: port.parse().ok()? })).flatten()
+    }
+
+    // The peer's socket address where its host is an address.
+    pub(crate) fn to_address(&self) -> Option<SocketAddr> {
+        self.host.parse::<IpAddr>().ok().map(|address| SocketAddr::new(address, self.port))
     }
 
     fn to_text(&self) -> String {

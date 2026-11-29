@@ -318,6 +318,11 @@ impl Shell {
         self.board.lock().read_tunnel(command)
     }
 
+    // Whether the gate lets a verb run.
+    pub(super) fn check(&self, command: &Command) -> Result<(), &'static str> {
+        self.board.lock().check(command, false)
+    }
+
     pub(super) fn hand(&self, command: Command) {
         self.board.lock().orders.add(command);
         self.board.notify();

@@ -36,6 +36,7 @@ use crate::sys::uevent::Monitor;
 use crate::sys::{self, Epoll};
 use crate::timekeeper::Timing;
 use crate::translator::Translator;
+use crate::tunnel::Tunnel;
 use crate::usb::drive::Drive;
 use crate::web::Web;
 use crate::wifi::radio::Radio;
@@ -45,7 +46,7 @@ use r1_funcore::domain::app::cycle::Cycle;
 use r1_funcore::domain::app::light::Light;
 use r1_funcore::domain::app::{self, Boost};
 use r1_funcore::domain::camera::CallPicture;
-use r1_funcore::domain::{device, magic, news, place, router, uses};
+use r1_funcore::domain::{device, magic, news, place, router, tunnel, uses};
 use r1_funcore::gfx::panel::to_shape;
 use r1_funcore::gfx::refresh::REFRESH_NS;
 use r1_funcore::hw::power::alarm::Reason;
@@ -121,6 +122,8 @@ impl App {
         let online = radio.online();
         let router = Router::start(storage.within(&[router::DIRECTORY]), online.clone());
         let router = require(&mut epoll, Epoll::add, Source::Router, router, Router::fd);
+        let tunnel = Tunnel::start(tunnel::Name::Hermes, storage.within(&[tunnel::DIRECTORY]), online.clone());
+        let tunnel = require(&mut epoll, Epoll::add, Source::Tunnel, tunnel, Tunnel::fd);
         let account = Account::new(storage.within(&[key::DIRECTORY]), online.clone());
         let rundown = require(&mut epoll, Epoll::add, Source::Rundown, Rundown::new(online.clone()), Rundown::fd);
         let keys = require(&mut epoll, Epoll::add, Source::Keys, Keys::start(account.clone()), Keys::fd);
@@ -197,6 +200,7 @@ impl App {
                 modem,
                 radio,
                 router,
+                tunnel,
                 rundown,
                 account,
                 keys,

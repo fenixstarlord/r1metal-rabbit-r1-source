@@ -1,5 +1,12 @@
 //! Layer 4: what the device does for its owner.
 
+use core::time::Duration;
+
+// A stay refused is asked for anew no sooner than a host that waits for its lease asks again (RFC 2131, 4.1).
+const ASK_AGAIN: Duration = crate::net::dhcp::FIRST_WAIT;
+// The peer's address that was not found, or not reached, is looked for anew as a handshake nobody answered is tried anew.
+const FIND_AGAIN: Duration = crate::net::wireguard::REKEY_TIMEOUT;
+
 pub mod aloud;
 pub mod app;
 pub mod backlog;
@@ -36,6 +43,7 @@ pub mod shelf;
 pub mod signal;
 pub mod tally;
 pub mod translator;
+pub mod tunnel;
 pub mod uses;
 pub mod voice;
 pub mod web;

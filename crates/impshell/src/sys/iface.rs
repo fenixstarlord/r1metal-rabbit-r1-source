@@ -197,6 +197,16 @@ pub fn add_default_route(name: &CStr, gateway: Option<[u8; 4]>) -> io::Result<()
     unsafe { ioctl(socket.as_raw_fd(), libc::SIOCADDRT as u32, &mut route) }
 }
 
+/// Adds the route of that one address over the interface.
+pub fn add_host_route(name: &CStr, address: [u8; 4]) -> io::Result<()> {
+    let socket = control()?;
+    let mut route: libc::rtentry = unsafe { std::mem::zeroed() };
+    (route.rt_dst, route.rt_genmask) = (to_sockaddr(address), to_sockaddr([255; 4]));
+    route.rt_flags = libc::RTF_UP | libc::RTF_HOST;
+    route.rt_dev = name.as_ptr().cast_mut();
+    unsafe { ioctl(socket.as_raw_fd(), libc::SIOCADDRT as u32, &mut route) }
+}
+
 pub fn set_mtu(name: &CStr, mtu: u32) -> io::Result<()> {
     let socket = control()?;
     let mut request = request(name);

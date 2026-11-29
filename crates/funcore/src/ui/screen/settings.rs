@@ -9,6 +9,7 @@ use crate::domain::device::Part;
 use crate::domain::pokedex::Language;
 use crate::domain::router::{Report, Standing};
 use crate::domain::settings::{Setting, Settings, Tool, Value};
+use crate::domain::tunnel::{Report as TunnelReport, Standing as TunnelStanding};
 use crate::domain::uses::Use;
 use crate::ui::Ui;
 use crate::ui::view::lines::List;
@@ -167,6 +168,26 @@ impl Ui {
             self.deal_menu();
         }
         is_kept || (is_standing_new || is_config_new) && self.does_line_show(Content::tells_router)
+    }
+
+    /// Takes how the device's own tunnel stands and whether its config is kept.
+    pub fn take_tunnel_report(&mut self, report: &TunnelReport) {
+        if let Some(standing) = report.standing {
+            self.tunnel_standing = Some(standing);
+        }
+        if let Some(has_config) = report.has_config {
+            self.has_tunnel_config = Some(has_config);
+        }
+    }
+
+    /// How the device's own tunnel stands, where the part last told.
+    pub const fn tunnel_standing(&self) -> Option<TunnelStanding> {
+        self.tunnel_standing
+    }
+
+    /// Whether a config of the device's own tunnel is kept, where the part last told.
+    pub const fn has_tunnel_config(&self) -> Option<bool> {
+        self.has_tunnel_config
     }
 
     /// Takes the modem's status; true if the screen changed.

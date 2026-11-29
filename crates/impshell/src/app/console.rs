@@ -3,11 +3,16 @@ use crate::sys::{self, Epoll};
 use crate::usb::Console;
 use crate::{clock, log};
 use r1_funcore::cell::sim::Pin;
-use r1_funcore::domain::console::answer::{key_answer, pong_answer, to_record_answer};
-use r1_funcore::domain::console::command::{Capabilities, Command, Refusal, read_line};
+#[cfg(feature = "debug-shell")]
+use r1_funcore::domain::console::answer::to_tunnel_answer;
+use r1_funcore::domain::console::answer::{key_answer, pong_answer, to_hermes_answer, to_record_answer};
+#[cfg(feature = "debug-shell")]
+use r1_funcore::domain::console::command::TunnelHermes;
+use r1_funcore::domain::console::command::{Capabilities, Command, Hermes, Refusal, read_line};
 use r1_funcore::domain::console::queue::Queue;
 use r1_funcore::domain::console::wire::{Line, Reply, TOO_LONG};
 use r1_funcore::domain::settings::Settings;
+use r1_funcore::domain::tunnel::Order as TunnelOrder;
 use r1_funcore::hw::power::Power;
 use r1_funcore::input::Event;
 use r1_funcore::input::pose::Pose;
@@ -26,6 +31,7 @@ pub(super) struct Requests {
     pub(super) record: Option<(bool, u64)>,
     pub(super) key: Option<String>,
     pub(super) tunnel: Option<Config>,
+    pub(super) tunnel_order: Option<TunnelOrder>,
     pub(super) pin: Option<Pin>,
     pub(super) attach: Option<bool>,
     pub(super) at: Vec<String>,
@@ -79,17 +85,35 @@ fn execute(
         }
     };
     let (needs_thread, power) = (command.needs_thread(), command.to_power());
-    // A tunnel's config is read where the shell's gate is, and kept by the router's thread.
+    // A tunnel's config is read where the shell's gate is, and kept by its tunnel's thread.
     #[cfg(feature = "debug-shell")]
-    if let Command::Tunnel(_) = &command {
+    if let Command::Tunnel(_) | Command::TunnelHermes(TunnelHermes::Keep(_)) = &command {
         match dispatch.shell.as_ref().map(|shell| shell.read_tunnel(&command)) {
             Some(Ok(config)) => {
-                requests.tunnel = Some(config);
+                if matches!(&command, Command::TunnelHermes(_)) {
+                    requests.tunnel_order = Some(TunnelOrder::Keep(config));
+                } else {
+                    requests.tunnel = Some(config);
+                }
                 dispatch.queue.end_command(needs_thread, power, reply);
             }
             Some(Err(reason)) => drop(reply.err(reason)),
             None => drop(reply.err(Refusal::NoShellThread.message())),
         }
+        return;
+    }
+    #[cfg(feature = "debug-shell")]
+    if let Command::TunnelHermes(TunnelHermes::Forget) = &command {
+        let checked = match dispatch.shell.as_ref() {
+            Some(shell) => shell.check(&command),
+            None => Err(Refusal::NoShellThread.message()),
+        };
+        if let Err(reason) = checked {
+            let _ = reply.err(reason);
+            return;
+        }
+        requests.tunnel_order = Some(TunnelOrder::Forget);
+        dispatch.queue.end_command(needs_thread, power, reply);
         return;
     }
     match command {
@@ -121,6 +145,22 @@ fn execute(
         }
         Command::Key(None) => reply.data(key_answer(ui.is_keyed())),
         Command::Log(logging) => requests.redraw |= ui.set_settings(Settings { logging, ..ui.settings() }),
+        Command::Hermes(hermes) => match hermes {
+            Hermes::Show => reply.data(&to_hermes_answer(ui.settings().hermes_service)),
+            Hermes::Off => {
+                requests.redraw |= ui.set_settings(Settings { hermes_service: None, ..ui.settings() });
+            }
+            Hermes::At(address) => {
+                requests.redraw |= ui.set_settings(Settings { hermes_service: Some(address), ..ui.settings() });
+            }
+        },
+        #[cfg(feature = "debug-shell")]
+        Command::TunnelHermes(TunnelHermes::Show) => {
+            reply.data(&to_tunnel_answer(ui.tunnel_standing(), ui.has_tunnel_config()));
+        }
+        // Read and checked before the match, where the shell's gate is.
+        #[cfg(feature = "debug-shell")]
+        Command::TunnelHermes(TunnelHermes::Forget | TunnelHermes::Keep(_)) => {}
         Command::Key(Some(key)) => requests.key = Some(key),
         Command::Pin(pin) => requests.pin = Some(pin),
         Command::Attach(is_on) => requests.attach = Some(is_on),

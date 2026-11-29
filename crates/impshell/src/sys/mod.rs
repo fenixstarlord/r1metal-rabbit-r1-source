@@ -36,6 +36,7 @@ use std::os::unix::fs::FileExt;
 use std::path::Path;
 use std::str::FromStr;
 use std::sync::{Mutex, MutexGuard, TryLockError};
+use std::time::Duration;
 
 /// Bytes in a memory page.
 pub const PAGE: usize = 4096;
@@ -102,6 +103,35 @@ pub fn check(result: libc::c_int) -> io::Result<libc::c_int> {
 /// The byte count of a call, or its OS error.
 pub fn check_count(result: isize) -> io::Result<usize> {
     usize::try_from(result).map_err(|_| io::Error::last_os_error())
+}
+
+/// The boot clock and UTC in milliseconds, as a thread's protocol steps count them.
+pub fn clocks() -> (Duration, Duration) {
+    (Duration::from_nanos(boottime_ns()), Duration::from_millis(realtime_ms()))
+}
+
+/// Writes a packet where it goes; one there is no room for now is dropped, as a link drops it.
+pub fn send(fd: RawFd, packet: &[u8], tag: &str, target: &str) {
+    let written = check_count(unsafe { libc::write(fd, packet.as_ptr().cast(), packet.len()) });
+    if let Err(e) = written
+        && e.kind() != io::ErrorKind::WouldBlock
+        && e.raw_os_error() != Some(libc::ENOBUFS)
+    {
+        log!("{tag}: a packet for {target}: {e}");
+    }
+}
+
+/// Reads what a descriptor that never waits holds, a packet a call, and hands each on; a read that fails ends it, and is told unless nothing is left to read.
+pub fn drain(fd: RawFd, tag: &str, source: &str, mut take: impl FnMut(&[u8])) {
+    // Room for the largest packet of a link and its head.
+    let mut packet = [0u8; r1_funcore::net::MTU + PAGE];
+    loop {
+        match check_count(unsafe { libc::read(fd, packet.as_mut_ptr().cast(), packet.len()) }) {
+            Ok(count) => take(&packet[..count]),
+            Err(e) if e.kind() == io::ErrorKind::WouldBlock => return,
+            Err(e) => return log!("{tag}: reading {source}: {e}"),
+        }
+    }
 }
 
 /// An `InvalidData` error with the given text.

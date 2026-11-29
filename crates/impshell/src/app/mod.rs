@@ -41,6 +41,7 @@ use crate::sys::uevent::Monitor;
 use crate::sys::{self, Epoll, klog};
 use crate::timekeeper::Timing;
 use crate::translator::Translator;
+use crate::tunnel::Tunnel;
 use crate::usb::drive::Drive;
 use crate::web::Web;
 use crate::wifi::radio::{Online, Radio};
@@ -82,7 +83,7 @@ macro_rules! sources {
 sources! {
     Console, Uevent, Battery, Storage, Camera, Tilt, Gallery, Settings, Radio, Magic, Cost, Time, Logs, Suspend, Memos,
     Scribe, Talk, Editor, Aloud, Rundown, #[cfg(feature = "debug-shell")] Shell, About, Frames, Chat, Keys,
-    Pokedex, Signal, Drafts, Bell, Cell, Microphone, Web, Setter, Curator, Router, Calls,
+    Pokedex, Signal, Drafts, Bell, Cell, Microphone, Web, Setter, Curator, Router, Tunnel, Calls,
 }
 
 fn mark_slot(cmdline: &str) -> bool {
@@ -140,6 +141,7 @@ struct Parts {
     modem: Modem,
     radio: Radio,
     router: Router,
+    tunnel: Tunnel,
     rundown: Rundown,
     account: Account,
     keys: Keys,
@@ -174,6 +176,7 @@ impl Parts {
             self.radio.is_off(),
             self.modem.is_off(),
             self.router.is_off(),
+            self.tunnel.is_off(),
             self.rundown.is_off(),
             self.memos.is_off(),
             self.translator.is_off(),

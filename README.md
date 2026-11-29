@@ -86,6 +86,7 @@ cargo r1 build                  # build out/boot.img and out/dtbo.img
 cargo r1 build --enable-extras  # the same with the extras shown: the Pokédex
 cargo r1 sh cat /proc/cmdline   # run one console command; sh - runs one per line of stdin
 cargo r1 sh clock               # set the R1's clocks and UTC offset to this computer's
+cargo r1 sh hermes 10.2.0.5:8642   # the service the R1's own tunnel reaches, up while the device is awake
 cargo r1 sh passphrase          # hand the safe's passphrase to its window at the start, asked for and not shown
 cargo r1 logs                   # copy every log on the R1 into logs/device; logs -f follows the live log instead
 cargo r1 pull /data/camera/pictures pictures   # copy a file or directory from the R1

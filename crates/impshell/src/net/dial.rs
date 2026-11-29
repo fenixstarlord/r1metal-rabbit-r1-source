@@ -108,8 +108,20 @@ impl AsRawFd for Query {
     }
 }
 
+/// Opens a socket toward the first of the addresses the kernel has a way to.
+pub fn open_datagrams_to(addresses: &[SocketAddr]) -> io::Result<UdpSocket> {
+    let mut failure = io::Error::from(io::ErrorKind::NotFound);
+    for address in addresses {
+        match open_datagrams(address) {
+            Ok(socket) => return Ok(socket),
+            Err(e) => failure = e,
+        }
+    }
+    Err(failure)
+}
+
 /// A socket for datagrams to and from `address` alone, on a port of the kernel's choice, whose calls never wait.
-pub fn open_datagrams(address: &SocketAddr) -> io::Result<UdpSocket> {
+fn open_datagrams(address: &SocketAddr) -> io::Result<UdpSocket> {
     let local: SocketAddr =
         if address.is_ipv4() { (Ipv4Addr::UNSPECIFIED, 0).into() } else { (Ipv6Addr::UNSPECIFIED, 0).into() };
     let socket = UdpSocket::bind(local)?;

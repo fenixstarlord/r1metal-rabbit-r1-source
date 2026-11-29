@@ -1,10 +1,13 @@
 //! The device's answers to a ping, a key and a recording.
 
 use crate::base::time::NANOS_PER_MICRO;
+use crate::domain::tunnel::{Name, Standing};
 use alloc::format;
 use alloc::string::{String, ToString};
+use core::net::SocketAddrV4;
 
 const PONG: &str = "pong";
+const NONE: &str = "none";
 /// The answer to `key` where an OpenAI key is stored.
 pub const KEY_STORED: &str = "kept";
 const NO_KEY: &str = "none";
@@ -12,6 +15,25 @@ const NO_KEY: &str = "none";
 /// The answer to `key`, by the keeper's last word on a stored key; none before it.
 pub fn key_answer(has_key: Option<bool>) -> &'static str {
     if has_key == Some(true) { KEY_STORED } else { NO_KEY }
+}
+
+/// The answer to `hermes`: the service's address kept, or `none`.
+pub fn to_hermes_answer(address: Option<SocketAddrV4>) -> String {
+    address.map_or_else(|| NONE.into(), |address| address.to_string())
+}
+
+/// The answer to `tunnel hermes`: how the device's own tunnel stands and whether its config is kept.
+pub fn to_tunnel_answer(standing: Option<Standing>, has_config: Option<bool>) -> String {
+    let standing = standing.map_or_else(
+        || format!("{}: not yet told", Name::Hermes.to_tag()),
+        |standing| standing.to_log_line(Name::Hermes),
+    );
+    let config = match has_config {
+        Some(true) => "a config is kept",
+        Some(false) => "no config is kept",
+        None => "whether a config is kept is not yet told",
+    };
+    format!("{standing}; {config}")
 }
 
 pub(super) fn keep_refusal(reason: &str) -> String {
@@ -57,6 +79,22 @@ mod tests {
             "and read back by the host"
         );
         assert_eq!([key_answer(Some(true)), key_answer(Some(false)), key_answer(None)], [KEY_STORED, NO_KEY, NO_KEY]);
+        assert_eq!(
+            [to_hermes_answer(Some("10.2.0.5:8642".parse::<SocketAddrV4>().unwrap())), to_hermes_answer(None),],
+            ["10.2.0.5:8642", NONE]
+        );
+        assert_eq!(
+            [
+                to_tunnel_answer(Some(Standing::Up), Some(true)),
+                to_tunnel_answer(Some(Standing::Unset), Some(false)),
+                to_tunnel_answer(None, None),
+            ],
+            [
+                "tunnel hermes: up, the service's packets go through the tunnel; a config is kept",
+                "tunnel hermes: no config is kept, nothing is tried; no config is kept",
+                "tunnel hermes: not yet told; whether a config is kept is not yet told",
+            ]
+        );
     }
 
     #[test]

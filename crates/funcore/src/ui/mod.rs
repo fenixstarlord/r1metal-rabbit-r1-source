@@ -84,6 +84,7 @@ use crate::wifi::radio::Way;
 use alloc::string::String;
 use alloc::vec::Vec;
 use core::cell::RefCell;
+use core::net::Ipv4Addr;
 
 const HOLD_TO_TALK_NS: u64 = 381_966_011;
 const NOTE_NS: u64 = NANOS_PER_SECOND;
@@ -114,6 +115,8 @@ pub struct Ui {
     modem: Option<crate::cell::modem::Status>,
     router: Option<crate::domain::router::Standing>,
     has_tunnel: Option<bool>,
+    tunnel_standing: Option<crate::domain::tunnel::Standing>,
+    has_tunnel_config: Option<bool>,
     bells: screen::bell::Bells,
     rundowns: screen::rundowns::Rundowns,
     notice_count: u32,
@@ -248,6 +251,8 @@ impl Ui {
             modem: None,
             router: None,
             has_tunnel: None,
+            tunnel_standing: None,
+            has_tunnel_config: None,
             bells: screen::bell::Bells::new(),
             rundowns: screen::rundowns::Rundowns::new(),
             notice_count: 0,
@@ -399,6 +404,14 @@ impl Ui {
     /// What the user has set.
     pub const fn settings(&self) -> Settings {
         self.settings
+    }
+
+    /// The service's address the device's own tunnel is wished for, none while the device sleeps.
+    pub fn tunnel_service(&self) -> Option<Ipv4Addr> {
+        if !self.is_awake() {
+            return None;
+        }
+        self.settings.hermes_service.map(|address| *address.ip())
     }
 
     /// The device's uses since the last call, oldest first.

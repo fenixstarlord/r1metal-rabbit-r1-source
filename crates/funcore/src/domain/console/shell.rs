@@ -1,9 +1,10 @@
 //! The debug shell's denied paths, the gate the safe's passphrase opens, its path resolution and its listings.
 
-use super::command::{Command, READ_MOST};
+use super::command::{Command, READ_MOST, TunnelHermes};
 use super::wire::Reply;
+use crate::base::code::unbase64;
 use crate::base::handoff::Orders;
-use crate::domain::{backup, router};
+use crate::domain::{backup, router, tunnel};
 use crate::net::wireguard::config::{Config, Flaw};
 use crate::signal::device;
 use crate::storage::paths::new_name;
@@ -150,19 +151,25 @@ impl State {
         }
     }
 
-    /// The config the verb that hands one over carries, where the gate is open and its text is one the router keeps; else the words of the failed answer.
+    /// The config the verb that hands one over carries, where the gate is open and its text is one the tunnel keeps; else the words of the failed answer.
     pub fn read_tunnel(&self, command: &Command) -> Result<Config, &'static str> {
-        let Command::Tunnel(code) = command else {
-            return Err(NOT_A_VERB);
-        };
         self.check(command, false)?;
-        router::read_handover(code).map_err(Flaw::message)
+        match command {
+            Command::Tunnel(code) => router::read_handover(code).map_err(Flaw::message),
+            Command::TunnelHermes(TunnelHermes::Keep(code)) => read_handover(code).map_err(Flaw::message),
+            _ => Err(NOT_A_VERB),
+        }
     }
 }
 
 /// The most bytes `cat` and `sum` take of a file: all of a file that ends, and of what has no end, a device or a pipe, one read's part of what it has at hand.
 pub const fn most_read(is_regular: bool) -> u64 {
     if is_regular { u64::MAX } else { READ_MOST as u64 }
+}
+
+fn read_handover(code: &str) -> Result<Config, Flaw> {
+    let text = unbase64(code).and_then(|bytes| String::from_utf8(bytes).ok()).ok_or(Flaw::NotAConfig)?;
+    Config::parse(&text)
 }
 
 fn is_denied(path: &str, is_unlocked: bool) -> bool {
@@ -172,7 +179,7 @@ fn is_denied(path: &str, is_unlocked: bool) -> bool {
     };
     // A key file holds the safe's key sealed under the passphrase, which whoever reads it may try passphrases on.
     let is_key_file = KEY_FILES.iter().any(|file| is_under(file) || is_under(&new_name(file)));
-    let is_private = is_under(device::DIRECTORY) || is_under(router::DIRECTORY);
+    let is_private = is_under(device::DIRECTORY) || is_under(router::DIRECTORY) || is_under(tunnel::DIRECTORY);
     let is_gated = is_private || is_key_file || is_under(RESTORE) || is_under(&backup::staging());
     let is_number = |part: &str| !part.is_empty() && part.bytes().all(|byte| byte.is_ascii_digit());
     let is_process_memory =
@@ -323,11 +330,14 @@ mod tests {
         let mut state = State::default();
         let (stage, read) = (Command::Stage, Command::Read { path: "/a".into(), offset: 0, length: 1 });
         let tunnel = Command::Tunnel("W0ludGVyZmFjZV0K".into());
+        let hermes = Command::TunnelHermes(TunnelHermes::Keep("W0ludGVyZmFjZV0K".into()));
         assert!(state.is_kept(&stage) && state.is_kept(&Command::Commit) && !state.is_kept(&read));
-        assert!(state.is_kept(&tunnel), "and the one that hands over a tunnel's config");
+        assert!(state.is_kept(&tunnel) && state.is_kept(&hermes), "and the ones that hand over a tunnel's config");
+        assert!(state.is_kept(&Command::TunnelHermes(TunnelHermes::Forget)));
+        assert!(!state.is_kept(&Command::TunnelHermes(TunnelHermes::Show)), "how it stands reads no file");
         assert_eq!((state.gate.begin(), state.gate.end(Ok(()))), (Ok(()), Ok(())));
         assert!(!state.is_kept(&stage) && !state.is_kept(&Command::Commit), "run once the gate is open");
-        assert!(!state.is_kept(&tunnel));
+        assert!(!state.is_kept(&tunnel) && !state.is_kept(&hermes));
     }
 
     #[test]
@@ -358,9 +368,18 @@ mod tests {
         use crate::net::wireguard::config::tests::TEXT;
         let mut state = State::default();
         let tunnel = Command::Tunnel(base64(TEXT.as_bytes()));
+        let hermes = Command::TunnelHermes(TunnelHermes::Keep(base64(TEXT.as_bytes())));
         assert_eq!(state.read_tunnel(&tunnel).err(), Some(LOCKED), "kept while the gate is shut");
+        assert_eq!(state.read_tunnel(&hermes).err(), Some(LOCKED), "and the device's own tunnel's config");
         assert_eq!((state.gate.begin(), state.gate.end(Ok(()))), (Ok(()), Ok(())));
         assert!(state.read_tunnel(&tunnel).is_ok_and(|config| config.endpoint.port == 51820));
+        assert!(state.read_tunnel(&hermes).is_ok_and(|config| config.endpoint.port == 51820));
+        let clashing = TEXT.replace("10.2.0.2", "192.168.42.2");
+        let hermes = Command::TunnelHermes(TunnelHermes::Keep(base64(clashing.as_bytes())));
+        assert!(
+            state.read_tunnel(&hermes).is_ok(),
+            "the device's own tunnel routes one service address, so the host's block is no clash for it"
+        );
         assert_eq!(
             state.read_tunnel(&Command::Tunnel("W0ludGVyZmFjZV0K".into())).err(),
             Some("no config of one interface and one peer"),
@@ -415,6 +434,8 @@ mod tests {
             "/data/.r1metal/signal/account",
             "/data/.r1metal/router",
             "/data/.r1metal/router/tunnel",
+            "/data/.r1metal/tunnel",
+            "/data/.r1metal/tunnel/hermes",
             "/data/.restore",
             "/data/.restore/.r1metal/signal/account",
             "/data/.restore.new",

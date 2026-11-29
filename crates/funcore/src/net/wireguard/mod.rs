@@ -145,6 +145,36 @@ pub(crate) mod tests {
         }
     }
 
+    // The far side of the tunnel, as far as the tests ask it: it answers a handshake and opens what this side sends.
+    pub(crate) struct FarSide {
+        responder: noise::tests::Responder,
+        agreed: Option<noise::Agreed>,
+        taken: u64,
+    }
+
+    impl FarSide {
+        // The far side of the keys in `config::tests`, which are the ones `pair` gives.
+        pub(crate) fn new(crypto: &Toy) -> FarSide {
+            let (_, responder) = noise::tests::pair(crypto);
+            FarSide { responder, agreed: None, taken: 0 }
+        }
+
+        // Answers the message that began a handshake; none where it began none.
+        pub(crate) fn answer(&mut self, crypto: &Toy, message: &[u8]) -> Option<alloc::vec::Vec<u8>> {
+            let (answer, agreed) = self.responder.answer(crypto, message)?;
+            (self.agreed, self.taken) = (Some(agreed), 0);
+            Some(answer)
+        }
+
+        // Opens a data message this side sent, in the order it sent them; none where it is no such message.
+        pub(crate) fn open(&mut self, crypto: &Toy, message: &[u8]) -> Option<alloc::vec::Vec<u8>> {
+            let agreed = self.agreed.as_ref()?;
+            let packet = noise::open_data(crypto, &agreed.receiving, self.taken, message)?;
+            self.taken += 1;
+            Some(packet)
+        }
+    }
+
     #[test]
     fn toy_agrees_and_opens() {
         let toy = Toy::default();

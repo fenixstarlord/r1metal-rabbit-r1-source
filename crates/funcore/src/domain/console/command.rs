@@ -11,10 +11,11 @@ use crate::logs::Logging;
 use crate::storage::safe::{MAX_LENGTH, MIN_LENGTH, Passphrase};
 use alloc::format;
 use alloc::string::{String, ToString};
+use core::net::SocketAddrV4;
 use core::str::FromStr;
 
 /// The verbs of every firmware, as `r1 sh --help` names them.
-pub const VERBS: [&str; 19] = [
+pub const VERBS: [&str; 20] = [
     "ping",
     "reboot",
     "bootloader",
@@ -34,6 +35,7 @@ pub const VERBS: [&str; 19] = [
     "pin",
     "attach",
     "at",
+    "hermes",
 ];
 /// The verbs of the debug shell.
 pub const SHELL_VERBS: [&str; 17] = [
@@ -113,6 +115,22 @@ impl Link {
     }
 }
 
+/// What `hermes` asks or sets.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Hermes {
+    Show,
+    At(SocketAddrV4),
+    Off,
+}
+
+/// What `tunnel hermes` asks or hands over.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub enum TunnelHermes {
+    Show,
+    Keep(String),
+    Forget,
+}
+
 #[derive(Clone, PartialEq, Eq)]
 pub enum Command {
     // A session's own word tells its answers from what an earlier session left unread.
@@ -145,6 +163,10 @@ pub enum Command {
     Commit,
     // A tunnel's config as `wg-quick` takes it, in base64, which replaces any kept before; the router's thread keeps it.
     Tunnel(String),
+    // The device's own tunnel: how it stands, the config it keeps in place of any before, or the kept one forgotten.
+    TunnelHermes(TunnelHermes),
+    // The Hermes service's address, which the device's own tunnel reaches.
+    Hermes(Hermes),
     // Times a call's pictures coded and decoded, and each vector kernel against its plain body.
     Bench,
     Input(Event),
@@ -178,6 +200,7 @@ impl core::fmt::Debug for Command {
             Command::Unlock(_) => f.write_str("unlock (given)"),
             Command::Passphrase(_) => f.write_str("passphrase (given)"),
             Command::Tunnel(_) => f.write_str("tunnel (given)"),
+            Command::TunnelHermes(TunnelHermes::Keep(_)) => f.write_str("tunnel hermes (given)"),
             Command::At(text) => write!(f, "at {}", at::name_of(text)),
             command => f.write_str(&command.encode()),
         }
@@ -289,7 +312,15 @@ impl Command {
             "passphrase" => Ok(Command::Passphrase(rest.into())),
             "stage" => no_argument(Command::Stage),
             "commit" => no_argument(Command::Commit),
-            "tunnel" => path().map(Command::Tunnel),
+            "tunnel" => match rest {
+                "hermes" => Ok(Command::TunnelHermes(TunnelHermes::Show)),
+                "hermes forget" => Ok(Command::TunnelHermes(TunnelHermes::Forget)),
+                _ if rest.starts_with("hermes ") => match &rest["hermes ".len()..] {
+                    "" => Err(ParseError::MissingArgument),
+                    code => Ok(Command::TunnelHermes(TunnelHermes::Keep(code.to_string()))),
+                },
+                _ => path().map(Command::Tunnel),
+            },
             "bench" => no_argument(Command::Bench),
             "input" => {
                 let mut fields = words(rest);
@@ -334,6 +365,14 @@ impl Command {
             "pin" => Pin::parse(rest).map(Command::Pin).ok_or(ParseError::UnexpectedArgument),
             "attach" => next_switch(rest).map(Command::Attach),
             "at" => path().map(Command::At),
+            "hermes" => match rest {
+                "" => Ok(Command::Hermes(Hermes::Show)),
+                "off" => Ok(Command::Hermes(Hermes::Off)),
+                address => address
+                    .parse()
+                    .map(|address| Command::Hermes(Hermes::At(address)))
+                    .map_err(|_| ParseError::UnexpectedArgument),
+            },
             _ => Err(ParseError::UnknownVerb),
         }
     }
@@ -373,6 +412,8 @@ impl Command {
             | Command::Stage
             | Command::Commit
             | Command::Tunnel(_)
+            | Command::TunnelHermes(_)
+            | Command::Hermes(_)
             | Command::Bench
             | Command::Input(_)
             | Command::Pose(_)
@@ -409,7 +450,13 @@ impl Command {
 
     // True for a verb run only once the safe's passphrase is given: those that stage a restore, and the one that hands over a tunnel's config, whose file the gate keeps.
     pub(super) const fn needs_gate(&self) -> bool {
-        matches!(self, Command::Stage | Command::Commit | Command::Tunnel(_))
+        matches!(
+            self,
+            Command::Stage
+                | Command::Commit
+                | Command::Tunnel(_)
+                | Command::TunnelHermes(TunnelHermes::Keep(_) | TunnelHermes::Forget)
+        )
     }
 
     /// True for a command another thread does and answers, the lines behind it waiting: a key to store, a passphrase for the safe's window, a tunnel's config to keep and every other debug shell verb.
@@ -432,6 +479,7 @@ impl Command {
             | Command::Stage
             | Command::Commit
             | Command::Tunnel(_)
+            | Command::TunnelHermes(TunnelHermes::Keep(_))
             | Command::Bench => true,
             Command::Ping(_)
             | Command::Reboot
@@ -452,7 +500,9 @@ impl Command {
             | Command::Log(_)
             | Command::Pin(_)
             | Command::Attach(_)
-            | Command::At(_) => false,
+            | Command::At(_)
+            | Command::TunnelHermes(TunnelHermes::Show | TunnelHermes::Forget)
+            | Command::Hermes(_) => false,
         }
     }
 
@@ -485,6 +535,12 @@ impl Command {
             Command::Stage => "stage".into(),
             Command::Commit => "commit".into(),
             Command::Tunnel(code) => format!("tunnel {code}"),
+            Command::TunnelHermes(TunnelHermes::Show) => "tunnel hermes".into(),
+            Command::TunnelHermes(TunnelHermes::Keep(code)) => format!("tunnel hermes {code}"),
+            Command::TunnelHermes(TunnelHermes::Forget) => "tunnel hermes forget".into(),
+            Command::Hermes(Hermes::Show) => "hermes".into(),
+            Command::Hermes(Hermes::At(address)) => format!("hermes {address}"),
+            Command::Hermes(Hermes::Off) => "hermes off".into(),
             Command::Bench => "bench".into(),
             Command::Input(Event::PttDown) => "input ptt down".into(),
             Command::Input(Event::PttUp) => "input ptt up".into(),
@@ -544,6 +600,12 @@ mod tests {
             Command::Stage,
             Command::Commit,
             Command::Tunnel("W0ludGVyZmFjZV0K".into()),
+            Command::TunnelHermes(TunnelHermes::Show),
+            Command::TunnelHermes(TunnelHermes::Keep("W0ludGVyZmFjZV0K".into())),
+            Command::TunnelHermes(TunnelHermes::Forget),
+            Command::Hermes(Hermes::Show),
+            Command::Hermes(Hermes::At("10.2.0.5:8642".parse().unwrap())),
+            Command::Hermes(Hermes::Off),
             Command::Bench,
             Command::Input(Event::PttDown),
             Command::Input(Event::PttUp),
@@ -603,6 +665,11 @@ mod tests {
             "nor a tunnel's config, which holds a key"
         );
         assert_eq!(
+            format!("{:?}", Command::TunnelHermes(TunnelHermes::Keep("W0ludGVyZmFjZV0K".into()))),
+            "tunnel hermes (given)",
+            "nor the device's own tunnel's config"
+        );
+        assert_eq!(
             format!("{:?}", Command::At("AT+CPIN=\"1234\"".into())),
             "at AT+CPIN",
             "nor the arguments of an AT command, which may hold one"
@@ -640,8 +707,14 @@ mod tests {
         );
     }
 
-    const EVERY_VERB: [&str; 37] = [
+    const EVERY_VERB: [&str; 43] = [
         "tunnel W0ludGVyZmFjZV0K",
+        "tunnel hermes",
+        "tunnel hermes forget",
+        "tunnel hermes W0ludGVyZmFjZV0K",
+        "hermes",
+        "hermes 10.2.0.5:8642",
+        "hermes off",
         "bench",
         "sum /a",
         "unlock opening",
@@ -698,15 +771,24 @@ mod tests {
 
     #[test]
     fn gated_verbs() {
-        for (line, verb, command) in every_verb() {
-            assert_eq!(command.needs_gate(), ["stage", "commit", "tunnel"].contains(&verb), "{line}");
+        for (line, _, command) in every_verb() {
+            let is_gated = matches!(
+                command,
+                Command::Stage
+                    | Command::Commit
+                    | Command::Tunnel(_)
+                    | Command::TunnelHermes(TunnelHermes::Keep(_) | TunnelHermes::Forget)
+            );
+            assert_eq!(command.needs_gate(), is_gated, "{line}");
         }
     }
 
     #[test]
     fn thread_commands() {
         for (line, verb, command) in every_verb() {
-            let needs_thread = SHELL_VERBS.contains(&verb) || matches!(command, Command::Key(Some(_)));
+            let is_answered_here = matches!(command, Command::TunnelHermes(TunnelHermes::Show | TunnelHermes::Forget));
+            let needs_thread = (SHELL_VERBS.contains(&verb) && !is_answered_here)
+                || matches!(command, Command::Key(Some(_)) | Command::TunnelHermes(TunnelHermes::Keep(_)));
             assert_eq!(command.needs_thread(), needs_thread, "{line}");
         }
     }
@@ -773,6 +855,10 @@ mod tests {
         assert_eq!(Command::parse("stage now"), Err(ParseError::UnexpectedArgument));
         assert_eq!(Command::parse("commit now"), Err(ParseError::UnexpectedArgument));
         assert_eq!(Command::parse("tunnel"), Err(ParseError::MissingArgument));
+        assert_eq!(Command::parse("tunnel hermes "), Err(ParseError::MissingArgument));
+        assert_eq!(Command::parse("hermes nowhere"), Err(ParseError::UnexpectedArgument));
+        assert_eq!(Command::parse("hermes 10.2.0.5"), Err(ParseError::UnexpectedArgument));
+        assert_eq!(Command::parse("hermes 10.2.0.5:8642 now"), Err(ParseError::UnexpectedArgument));
         assert_eq!(Command::parse("input"), Err(ParseError::MissingArgument));
         assert_eq!(Command::parse("input ptt"), Err(ParseError::MissingArgument));
         assert_eq!(Command::parse("input ptt sideways"), Err(ParseError::UnexpectedArgument));

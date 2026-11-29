@@ -13,8 +13,9 @@ use crate::logs::Logging;
 use crate::openai::account::Terms;
 use crate::openai::models::{Effort, Model, Task, Thinking};
 use alloc::format;
-use alloc::string::String;
+use alloc::string::{String, ToString};
 use core::fmt::Write;
+use core::net::SocketAddrV4;
 use core::str::FromStr;
 
 pub const FILE: &str = "settings";
@@ -50,7 +51,8 @@ const KEY_KEEP_PIN: &str = "keep_pin";
 const KEY_USB_DRIVE: &str = "usb_drive";
 const KEY_USB_MODEM: &str = "usb_modem";
 const KEY_VPN: &str = "vpn";
-const NO_LIMIT: &str = "none";
+const KEY_HERMES: &str = "hermes";
+const NONE: &str = "none";
 const SAID_AS_TEXT: &str = "text";
 const SAID_AS_VOICE: &str = "voice";
 // The most OpenAI's services may cost a month, in dollars, that the owner may set; or none.
@@ -165,6 +167,8 @@ pub struct Settings {
     pub is_modem: bool,
     /// True where that computer's packets leave through the tunnel alone.
     pub uses_tunnel: bool,
+    /// The Hermes service's address, which the device's own tunnel reaches.
+    pub hermes_service: Option<SocketAddrV4>,
 }
 
 impl Default for Settings {
@@ -194,6 +198,7 @@ impl Default for Settings {
             is_drive_shown: false,
             is_modem: false,
             uses_tunnel: false,
+            hermes_service: None,
         }
     }
 }
@@ -204,13 +209,24 @@ fn parse_number<T: FromStr>(word: &str) -> Option<T> {
 
 fn parse_limit(word: &str) -> Option<Option<u16>> {
     match word.trim() {
-        NO_LIMIT => Some(None),
+        NONE => Some(None),
         word => parse_allowed(word, &LIMITS).map(Some),
     }
 }
 
 fn limit_word(limit: Option<u16>) -> String {
-    limit.map_or_else(|| NO_LIMIT.into(), |dollars| format!("{dollars}"))
+    limit.map_or_else(|| NONE.into(), |dollars| format!("{dollars}"))
+}
+
+fn parse_address(word: &str) -> Option<Option<SocketAddrV4>> {
+    match word.trim() {
+        NONE => Some(None),
+        word => word.parse().ok().map(Some),
+    }
+}
+
+fn address_word(address: Option<SocketAddrV4>) -> String {
+    address.map_or_else(|| NONE.into(), |address| address.to_string())
 }
 
 fn parse_hour(word: &str) -> Option<Option<u8>> {
@@ -409,7 +425,7 @@ impl Setting {
 // What a model is told of a change of a setting: which changes wait for the owner's click, as `Settings::is_eased` holds them, and the words `Setting::parse_value` reads each value by.
 pub(super) fn to_change_description() -> String {
     format!(
-        "Change one of the device's settings. A change takes effect once your reply is over, but for one that leaves the device less safe or less private, a tool switched on, signal_read_aloud on, signal_said {SAID_AS_TEXT}, keep_sim_pin on, usb_drive on, usb_modem on or vpn off, which waits on its line for the user's click: the answer tells which, and of one that waits say so, and never that it is set. value is {ON} or {OFF} for a switch; for daily_news an hour 0 to {} of the device's clock, or {OFF}; for spending_limit {} dollars a month, or {NO_LIMIT}; for signal_fetch {} minutes, 0 for never; for signal_said {SAID_AS_TEXT} or {SAID_AS_VOICE}; for auto_replies {}; for auto_gap {} seconds; for auto_hourly {}; for a model {}, the cheapest first; for a reasoning {}; for pokedex_language {}.",
+        "Change one of the device's settings. A change takes effect once your reply is over, but for one that leaves the device less safe or less private, a tool switched on, signal_read_aloud on, signal_said {SAID_AS_TEXT}, keep_sim_pin on, usb_drive on, usb_modem on or vpn off, which waits on its line for the user's click: the answer tells which, and of one that waits say so, and never that it is set. value is {ON} or {OFF} for a switch; for daily_news an hour 0 to {} of the device's clock, or {OFF}; for spending_limit {} dollars a month, or {NONE}; for signal_fetch {} minutes, 0 for never; for signal_said {SAID_AS_TEXT} or {SAID_AS_VOICE}; for auto_replies {}; for auto_gap {} seconds; for auto_hourly {}; for a model {}, the cheapest first; for a reasoning {}; for pokedex_language {}.",
         HOURS_IN_A_DAY - 1,
         to_listing(LIMITS, OR),
         to_listing(SIGNAL_WAKES, OR),
@@ -700,6 +716,7 @@ impl Settings {
             is_drive_shown: merge_field(self.is_drive_shown, default.is_drive_shown, stored.is_drive_shown),
             is_modem: merge_field(self.is_modem, default.is_modem, stored.is_modem),
             uses_tunnel: merge_field(self.uses_tunnel, default.uses_tunnel, stored.uses_tunnel),
+            hermes_service: merge_field(self.hermes_service, default.hermes_service, stored.hermes_service),
         }
     }
 
@@ -752,6 +769,7 @@ impl Settings {
             is_drive_shown: last_value(text, KEY_USB_DRIVE, switch).unwrap_or(default.is_drive_shown),
             is_modem: last_value(text, KEY_USB_MODEM, switch).unwrap_or(default.is_modem),
             uses_tunnel: last_value(text, KEY_VPN, switch).unwrap_or(default.uses_tunnel),
+            hermes_service: last_value(text, KEY_HERMES, parse_address).unwrap_or(default.hermes_service),
         }
     }
 
@@ -796,6 +814,7 @@ impl Settings {
         line(KEY_USB_DRIVE, &switch_word(self.is_drive_shown));
         line(KEY_USB_MODEM, &switch_word(self.is_modem));
         line(KEY_VPN, &switch_word(self.uses_tunnel));
+        line(KEY_HERMES, &address_word(self.hermes_service));
         text
     }
 
@@ -812,7 +831,7 @@ pub(crate) mod tests {
     use alloc::vec::Vec;
 
     // The lines of the settings the file of an earlier firmware lacks, as a new device has them.
-    pub(crate) const DEFAULT_TAIL: &str = "colours rail C\nlimit 25\nmodel robot gpt-6.1-terra high\nmodel recollection gpt-6.1-terra high\nmodel notes gpt-6.1-terra high\nmodel news gpt-6.1-terra high\nmodel auto gpt-6.1-terra high\nmodel web gpt-6.1-terra high\nmodel bell gpt-6.1-terra high\nmodel rundowns gpt-6.1-terra high\ntool web on\ntool device on\ntool notes on\ntool news on\ntool camera on\ntool signal off\nnews 8\nsignal_said text\nsignal_text off\npokedex en\ncellular off\nkeep_pin on\nusb_drive off\nusb_modem off\nvpn off\n";
+    pub(crate) const DEFAULT_TAIL: &str = "colours rail C\nlimit 25\nmodel robot gpt-6.1-terra high\nmodel recollection gpt-6.1-terra high\nmodel notes gpt-6.1-terra high\nmodel news gpt-6.1-terra high\nmodel auto gpt-6.1-terra high\nmodel web gpt-6.1-terra high\nmodel bell gpt-6.1-terra high\nmodel rundowns gpt-6.1-terra high\ntool web on\ntool device on\ntool notes on\ntool news on\ntool camera on\ntool signal off\nnews 8\nsignal_said text\nsignal_text off\npokedex en\ncellular off\nkeep_pin on\nusb_drive off\nusb_modem off\nvpn off\nhermes none\n";
 
     fn nearest_brightness(percent: u32) -> u8 {
         BRIGHTNESS_SCALE.nearest(percent)
@@ -851,6 +870,7 @@ pub(crate) mod tests {
                 is_drive_shown: true,
                 is_modem: true,
                 uses_tunnel: true,
+                hermes_service: Some("10.2.0.5:8080".parse().unwrap()),
             },
             Settings {
                 brightness: 100,
@@ -940,6 +960,15 @@ pub(crate) mod tests {
             [0, 30, 100, 40, 40]
         );
         assert_eq!(
+            [
+                Settings::parse("hermes 10.2.0.5:8642\n").hermes_service,
+                Settings::parse("hermes none\n").hermes_service,
+                Settings::parse("hermes off\nhermes a name\n").hermes_service,
+            ],
+            [Some("10.2.0.5:8642".parse().unwrap()), None, None],
+            "the service's address, or none where the line says so or does not read"
+        );
+        assert_eq!(
             Settings::parse("alarm 1792222200\ntimer 1792189200\nrundown finance off\n"),
             Settings::default(),
             "the alarm and the timer an earlier firmware kept here are the bell's to read, a rundown's switch the rundowns'"
@@ -1013,6 +1042,7 @@ pub(crate) mod tests {
                 is_drive_shown: true,
                 is_modem: true,
                 uses_tunnel: true,
+                hermes_service: Some("10.2.0.5:8080".parse().unwrap()),
             },
         );
         assert_eq!(default.merge_stored(stored), stored);

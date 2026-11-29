@@ -8,6 +8,7 @@ The radio's core is powered only while some part of the firmware wants it, and t
 | Addresses | `net::dhcp`, `net::ipv6`, `net::arp` | `wifi/address.rs`, `sys/iface.rs` |
 | Mobile data | `cell::modem`, `cell::at`, `cell::link` | `cell/` (thread `ccci_mdinit`), `cell/link.rs` |
 | Router | `domain::router`, `net::ethernet`, `net::arp`, `net::dhcp` (`Server`), `net::nat`, `net::siit`, `net::dns::relay`, `net::wireguard`, `crypto::blake2s`, `hw::usb` | `router/` (threads `router`, `relay`), `cell/link.rs`, `crypto/wireguard.rs`, `sys/iface.rs`, `usb/mod.rs` |
+| The device's own tunnels | `domain::tunnel`, `net::wireguard`, `crypto::blake2s` | `tunnel/` (a thread per tunnel), `crypto/wireguard.rs`, `sys/iface.rs` |
 | Holding the network | `wifi::radio` | `wifi/radio/mod.rs`: `Online::hold`, `Online::keep`, `NetworkDown` |
 | DNS | `net::dns`, `net::watch` | `net/names.rs` |
 | Connections, TLS | `net::race`, `net::tls` | `net/dial.rs`, `net/tls.rs` |
@@ -182,6 +183,15 @@ Where the modem's connection has no IPv4 address, the forwarder translates (`net
 ### The log
 
 `router: a host's link is up`, `router: the stay is routed, packets of 1500 bytes`, and how the router stands at each change (`router::Standing::to_log_line`): `router: the host's packets leave over the modem's connection`, `... through the tunnel`, `router: the tunnel is not up, the host's packets are dropped`, `router: no config of a tunnel is kept, the host's packets are dropped`. No line tells a key, and a config handed over is logged as `tunnel (given)`.
+
+## The device's own tunnels
+
+A tunnel carries the R1's own traffic, not a computer's: one WireGuard peer across the device's network and a TUN interface whose route is the service's one address. `domain::tunnel::Machine` decides every step, `tunnel/` (`crates/impshell/src/tunnel/`) carries it out, and a thread per tunnel (`tunnel hermes`) does one effect at a time; it never waits on the network, and what must, a name looked up, runs on a thread beside it under a share of its hold.
+
+- **The config.** The text `wg-quick` takes, kept in `.r1metal/tunnel/hermes` in the safe; one config, and a new one takes its place. It is handed over the console behind the debug shell's gate (`tunnel hermes BASE64`), or forgotten (`tunnel hermes forget`); `tunnel hermes` tells how it stands and whether a config is kept ([Console](console.md#debug-shell)). A config is taken as `Config::parse` takes it: no check of the host's block, since the tunnel routes one service address alone.
+- **The wish.** The service's address is a setting (`hermes ADDRESS:PORT`, [Storage](storage.md#layout)) and `Ui::tunnel_service` gives its IP while the device is awake, none asleep. Entering sleep ends the stay anyway, and the tunnel lets go of the interface, the socket and the hold; the device wakes with a new stay and the tunnel asked for anew.
+- **While it is up.** With a config kept and the address set, the thread holds the network (`Online::hold`), makes the TUN interface `hermes0` (never the router's `tun0`), turns IPv6 off on it, gives it the config's address with a mask of all ones and the largest packet the tunnel carries (`Config::mtu_within`: the config's `MTU`, the connection's less 80, or 1384 at the most), raises it, and routes the service's address over it and no other address. The peer's UDP socket is opened toward the first address the stay reaches, its name looked up by the firmware's resolver outside the tunnel on a thread beside (`tunnel names`) under a share of the hold. A session is begun as soon as the interface stands and begun anew when it ages out, so that a request finds one standing. A packet for the service waits while no session stands, at most 16 of them, the oldest dropped, and a session is asked for at once.
+- **The log.** How the tunnel stands at each change (`tunnel::Standing::to_log_line`): `tunnel hermes: off`, `tunnel hermes: no config is kept, nothing is tried`, `tunnel hermes: the network or the peer is waited for`, `tunnel hermes: the interface and the socket stand, no session`, `tunnel hermes: up, the service's packets go through the tunnel`, and `tunnel hermes: up after N ms`. A config returned to the partition is `tunnel hermes: a config is kept in .r1metal/tunnel/hermes`; a peer not reached, an interface not raised or a stay refused is told with why. No line tells a key, and a config handed over is logged as `tunnel hermes (given)`.
 
 ## DNS
 

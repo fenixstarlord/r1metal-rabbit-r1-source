@@ -130,6 +130,7 @@ const SHELL_LAYERS: [&[&str]; 17] = [
         "rundown",
         "signal",
         "translator",
+        "tunnel",
         "web",
     ],
     &["app"],

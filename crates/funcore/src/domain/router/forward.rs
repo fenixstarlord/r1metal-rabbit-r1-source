@@ -4,24 +4,20 @@ use super::{
     UNROUTED_LINE, to_kept_line, to_link_line, to_refused_line, to_routed_line, to_unfound_line, to_untranslated_line,
 };
 use crate::cell::link::{OWN_ADDRESS, Routed};
+use crate::domain::{ASK_AGAIN, FIND_AGAIN};
 use crate::net::arp;
-use crate::net::dhcp::{FIRST_WAIT, Server};
+use crate::net::dhcp::Server;
 use crate::net::dns::nat64::Prefix;
 use crate::net::ethernet::{self, BROADCAST, Hardware, Kind};
 use crate::net::nat::{Emit, Nat, Outside, Path, SWEEP_EVERY, Sink};
 use crate::net::siit::{NUMBER_BYTES, Translator};
 use crate::net::wireguard::config::Config;
-use crate::net::wireguard::{self, Crypto, Peer, REKEY_TIMEOUT};
+use crate::net::wireguard::{self, Crypto, Peer};
 use alloc::collections::VecDeque;
 use alloc::string::String;
 use alloc::vec::Vec;
 use core::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use core::time::Duration;
-
-// A stay refused is asked for anew no sooner than a host that waits for its lease asks again (RFC 2131, 4.1).
-const ASK_AGAIN: Duration = FIRST_WAIT;
-// The peer's address that was not found, or not reached, is looked for anew as a handshake nobody answered is tried anew.
-const FIND_AGAIN: Duration = REKEY_TIMEOUT;
 
 /// What the forwarder's thread does next, one effect each.
 #[derive(Clone, PartialEq, Eq, Debug)]
@@ -200,12 +196,12 @@ impl Machine {
         let Some(endpoint) = self.config.as_ref().map(|config| config.endpoint.clone()) else {
             return;
         };
-        match endpoint.host.parse::<IpAddr>() {
-            Ok(address) => {
+        match endpoint.to_address() {
+            Some(address) => {
                 self.tunnel = Tunnel::Connecting;
-                self.steps.push_back(Step::Connect(alloc::vec![SocketAddr::new(address, endpoint.port)]));
+                self.steps.push_back(Step::Connect(alloc::vec![address]));
             }
-            Err(_) => {
+            None => {
                 self.tunnel = Tunnel::Finding;
                 self.steps.push_back(Step::Resolve(endpoint.host));
             }
