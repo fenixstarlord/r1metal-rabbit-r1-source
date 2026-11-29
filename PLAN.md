@@ -180,6 +180,14 @@ to its first words was not logged then; phase 3 adds it to the turn's log line
 **3. Sessions**
 List, new, switch, current session kept across restarts and shown in the bar. Check: a session started on
 the R1 appears in Hermes, and switching changes what Hermes remembers.
+Passed on the R1 2026-11-28 over the Hermes site's WiFi, with three spoken turns. NEW, then a turn: the
+session `Rabbit R1, 28 Nov 20:46` appeared in `post-assistant`. A switch to the older `Rabbit R1`, a turn,
+and a switch back, a turn: Hermes's own message lists show each turn in the session picked, and none in the
+other. Hermes's memory outside a session (its tools) answers in every session alike, so what a session
+remembers is its own messages alone. The turns' log lines: the first words after 15.9 s with no tool,
+after 4.3 s with two (the end at 20.5 s), after 15.6 s with three; Hermes sends a reply's words late, so
+most of a turn's wait is the agent's. Not checked: continuing a session another surface started (`local`
+sessions are listed; "Test first" item 1 stays open).
 
 **4. Photos**
 A photo taken for the robot goes with the next message. Check: Hermes describes it.
