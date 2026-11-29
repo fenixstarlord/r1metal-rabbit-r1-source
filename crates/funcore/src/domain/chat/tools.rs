@@ -169,6 +169,8 @@ pub enum Destination {
     Colours,
     Clock,
     Bell,
+    // The sessions of the Hermes conversation.
+    Sessions,
     // The window the passphrase is changed in.
     Passphrase,
     // The keys the SIM's PIN is typed on.

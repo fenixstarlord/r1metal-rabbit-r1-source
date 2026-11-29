@@ -6,6 +6,7 @@ use alloc::format;
 use alloc::string::String;
 
 pub(crate) const CHAT: &str = "CHAT";
+pub(crate) const SESSIONS: &str = "SESSIONS";
 pub(crate) const SIGNAL: &str = "SIGNAL";
 pub(crate) const CALLS: &str = "CALLS";
 pub(crate) const CAMERA: &str = "CAMERA";
@@ -167,6 +168,7 @@ pub enum Scene {
     Reader,
     Talk,
     Chat { is_muted: bool },
+    Sessions,
     Pokedex { is_typing: bool },
     Web { is_typing: bool },
     Link,
@@ -243,6 +245,7 @@ impl Scene {
             Scene::Reader => ("READER", ""),
             Scene::Talk => (TRANSLATOR, ""),
             Scene::Chat { is_muted } => (CHAT, if is_muted { MUTED } else { "" }),
+            Scene::Sessions => (SESSIONS, ""),
             Scene::Pokedex { is_typing } => (POKEDEX, keys_word(is_typing)),
             Scene::Web { is_typing } => (WEB, keys_word(is_typing)),
             Scene::Link => (SIGNAL, "LINK"),
@@ -312,6 +315,7 @@ mod tests {
             (Scene::Talk, ("TRANSLATOR", "")),
             (Scene::Chat { is_muted: false }, ("CHAT", "")),
             (Scene::Chat { is_muted: true }, ("CHAT", "MUTED")),
+            (Scene::Sessions, ("SESSIONS", "")),
             (Scene::Pokedex { is_typing: true }, ("POKEDEX", "KEYS")),
             (Scene::Web { is_typing: false }, ("WEB", "")),
             (Scene::Link, ("SIGNAL", "LINK")),

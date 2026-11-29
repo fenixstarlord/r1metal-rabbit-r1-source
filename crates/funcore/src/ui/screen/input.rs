@@ -267,6 +267,7 @@ impl Ui {
             }
             Some(Screen::Grid(kind)) => self.view_item(kind),
             Some(Screen::Networks) => self.pick_network(),
+            Some(Screen::Sessions) => self.pick_session(),
             Some(Screen::Known) => self.act_on_known(now_ns),
             Some(Screen::Cost) => self.pick_cost(),
             Some(Screen::Spending) => self.pick_spending(),

@@ -1,3 +1,4 @@
+use super::Screen;
 use super::action::Action;
 use super::cost;
 use super::pin::write_tries;
@@ -6,7 +7,7 @@ use crate::base::time::SECONDS_PER_MINUTE;
 use crate::cell::modem::Status;
 use crate::domain::chat::tools::Destination;
 use crate::domain::device::Part;
-use crate::domain::hermes::Report as HermesReport;
+use crate::domain::hermes::{Current as HermesCurrent, Report as HermesReport};
 use crate::domain::pokedex::Language;
 use crate::domain::router::{Report, Standing};
 use crate::domain::settings::{Setting, Settings, Tool, Value};
@@ -181,16 +182,58 @@ impl Ui {
         }
     }
 
-    /// Takes whether the Hermes service's key is kept.
-    pub fn take_hermes_report(&mut self, report: &HermesReport) {
-        if let Some(has_key) = report.has_key {
-            self.has_hermes_key = Some(has_key);
+    /// Takes whether the Hermes service's key is kept, its current session and the sessions list; true if the screen changed.
+    #[must_use]
+    pub fn take_hermes_report(&mut self, report: &HermesReport) -> bool {
+        let was_ready = self.has_hermes();
+        let mut is_changed =
+            report.has_key.is_some_and(|has_key| self.has_hermes_key.replace(has_key) != Some(has_key));
+        if let Some(current) = &report.current {
+            is_changed |= self.take_current_session(current);
         }
+        if let Some(list) = &report.sessions {
+            is_changed |= self.set_session_list(list.clone());
+        }
+        if is_changed && self.has_hermes() != was_ready {
+            self.reveal();
+        }
+        is_changed
+    }
+
+    fn take_current_session(&mut self, current: &HermesCurrent) -> bool {
+        match current {
+            HermesCurrent::Session(session) => {
+                if self.current_session.as_ref() == Some(session) {
+                    return false;
+                }
+                self.current_session = Some(session.clone());
+            }
+            HermesCurrent::None => {
+                if self.current_session.take().is_none() {
+                    return false;
+                }
+            }
+            HermesCurrent::Failed(words) => self.sessions.set_failure(words.clone()),
+        }
+        if self.screen == Some(Screen::Sessions) {
+            self.deal_lines(List::Sessions, |_| true);
+        }
+        true
     }
 
     /// Whether the Hermes service's key is kept, where the part last told.
     pub const fn has_hermes_key(&self) -> Option<bool> {
         self.has_hermes_key
+    }
+
+    /// True where a Hermes address and a kept key are known.
+    pub(in crate::ui) fn has_hermes(&self) -> bool {
+        self.settings.hermes_service.is_some() && self.has_hermes_key == Some(true)
+    }
+
+    /// The title of the current session, where it is kept.
+    pub(in crate::ui) fn session_title(&self) -> Option<&str> {
+        self.current_session.as_ref().and_then(|session| session.title.as_deref())
     }
 
     /// How the device's own tunnel stands, where the part last told.

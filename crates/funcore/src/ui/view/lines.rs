@@ -33,6 +33,7 @@ pub(crate) enum List {
     Memos,
     Memo,
     Signal,
+    Sessions,
     Calls,
     CallChoice,
     Call,
@@ -48,7 +49,7 @@ pub(crate) enum List {
 }
 
 impl List {
-    pub(in crate::ui) const SCREENS: [List; 23] = [
+    pub(in crate::ui) const SCREENS: [List; 24] = [
         List::Networks,
         List::Known,
         List::Cost,
@@ -61,6 +62,7 @@ impl List {
         List::Memos,
         List::Memo,
         List::Signal,
+        List::Sessions,
         List::Calls,
         List::CallChoice,
         List::Call,
@@ -88,6 +90,7 @@ impl List {
             Screen::Memos => List::Memos,
             Screen::Memo => List::Memo,
             Screen::Signal => List::Signal,
+            Screen::Sessions => List::Sessions,
             Screen::Calls => List::Calls,
             Screen::CallChoice => List::CallChoice,
             Screen::Bell => List::Bell,
@@ -147,6 +150,7 @@ impl Ui {
             List::Memos => &self.memos.grid,
             List::Memo => &self.memos.sheet,
             List::Signal => &self.signal.grid,
+            List::Sessions => &self.sessions.list,
             List::Calls => &self.calls.grid,
             List::CallChoice => &self.calls.choice,
             List::Call => &self.calls.lines,
@@ -176,6 +180,7 @@ impl Ui {
             List::Memos => &mut self.memos.grid,
             List::Memo => &mut self.memos.sheet,
             List::Signal => &mut self.signal.grid,
+            List::Sessions => &mut self.sessions.list,
             List::Calls => &mut self.calls.grid,
             List::CallChoice => &mut self.calls.choice,
             List::Call => &mut self.calls.lines,
@@ -205,6 +210,7 @@ impl Ui {
             List::Memos => self.memos_item(index),
             List::Memo => self.sheet_item(index),
             List::Signal => self.signal_item(index),
+            List::Sessions => self.session_item(index),
             List::Calls => self.calls_item(index),
             List::CallChoice => self.choice_item(index),
             List::Call => self.call_item(index),
@@ -243,6 +249,7 @@ impl Ui {
             | List::Memos
             | List::Memo
             | List::Signal
+            | List::Sessions
             | List::Calls
             | List::CallChoice
             | List::Call

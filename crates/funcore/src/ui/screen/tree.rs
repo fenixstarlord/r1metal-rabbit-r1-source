@@ -85,14 +85,17 @@ pub(in crate::ui) enum Presence {
     Unlocked,
     // While the R1 is a linked device of Signal's.
     Linked,
+    // While a Hermes address and key are kept.
+    Hermes,
     Never,
 }
 
-// What decides whether a node shows: the debug screen unlocked, and Signal linked.
+// What decides whether a node shows: the debug screen unlocked, Signal linked, and a Hermes address and key kept.
 #[derive(Clone, Copy)]
 pub(in crate::ui) struct Gate {
     is_unlocked: bool,
     is_linked: bool,
+    has_hermes: bool,
 }
 
 impl Presence {
@@ -101,6 +104,7 @@ impl Presence {
             Presence::Always => true,
             Presence::Unlocked => gate.is_unlocked,
             Presence::Linked => gate.is_linked,
+            Presence::Hermes => gate.has_hermes,
             Presence::Never => false,
         }
     }
@@ -145,6 +149,8 @@ const fn extra(node: Node) -> Node {
 pub(super) const COST_ICON: &str = icon!("paid");
 pub(super) const POWER_ICON: &str = icon!("bolt");
 const CHAT: Node = leaf(scene::CHAT, icon!("chat"), Use::Chat);
+const SESSIONS: Node =
+    Node { presence: Presence::Hermes, ..screen(scene::SESSIONS, icon!("history"), Destination::Sessions) };
 const SIGNAL: Node = screen(scene::SIGNAL, SIGNAL_ICON, Destination::Signal);
 const CALLS: Node = Node { presence: Presence::Linked, ..screen(scene::CALLS, CALL_ICON, Destination::Calls) };
 const PHOTO: Node = screen(scene::PHOTO, icon!("camera"), Destination::PhotoCamera);
@@ -268,8 +274,9 @@ const SETTINGS: [Node; 15] = [
 const CAMERA: Node = menu(Menu::Camera, icon!("photo_camera"), &[PHOTO, VIDEO, PICTURES, VIDEOS]);
 const MIC: [Node; 2] = [AUDIO_NOTE, TRANSLATOR];
 
-pub(in crate::ui) const TREE: [Node; 10] = [
+pub(in crate::ui) const TREE: [Node; 11] = [
     CHAT,
+    SESSIONS,
     SIGNAL,
     CALLS,
     CAMERA,
@@ -518,7 +525,7 @@ impl Ui {
     }
 
     pub(in crate::ui) fn gate(&self) -> Gate {
-        Gate { is_unlocked: self.is_unlocked, is_linked: self.is_linked() }
+        Gate { is_unlocked: self.is_unlocked, is_linked: self.is_linked(), has_hermes: self.has_hermes() }
     }
 
     // What each level shows, reckoned anew from what decides it; the unlock and the link's change come here. A line that stays stands on its node, one that goes leaves its place to the next.
@@ -691,6 +698,7 @@ impl Ui {
             Destination::Web => self.open_web(),
             Destination::Signal => self.open_signal(),
             Destination::Calls => self.open_calls(),
+            Destination::Sessions => self.open_sessions(),
             Destination::Pokedex => self.open_pokedex(),
             Destination::Wifi => self.open_networks(),
             Destination::Brightness => self.open_brightness(),

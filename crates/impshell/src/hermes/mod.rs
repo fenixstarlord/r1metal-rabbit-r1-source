@@ -49,14 +49,19 @@ impl Hermes {
     }
 
     /// The session kept under `profile`, or none.
-    pub fn session(&self, profile: Profile) -> io::Result<Option<String>> {
+    pub fn session(&self, profile: Profile) -> io::Result<Option<hermes::Kept>> {
         let text = self.data.text(hermes::DIRECTORY, hermes::SESSION_FILE)?;
         Ok(text.as_deref().and_then(|text| hermes::parse_session(text, profile)))
     }
 
-    /// Keeps `id` as the session's under `profile`.
-    pub fn keep_session(&self, profile: Profile, id: &str) -> io::Result<()> {
-        self.data.put(hermes::DIRECTORY, hermes::SESSION_FILE, hermes::to_session_text(profile, id).as_bytes())
+    /// Keeps `session` as the session's under `profile`.
+    pub fn keep_session(&self, profile: Profile, session: &hermes::Kept) -> io::Result<()> {
+        self.data.put(hermes::DIRECTORY, hermes::SESSION_FILE, hermes::to_session_text(profile, session).as_bytes())
+    }
+
+    // Forgets the session kept.
+    fn forget_session(&self) -> io::Result<()> {
+        self.data.remove(hermes::DIRECTORY, hermes::SESSION_FILE)
     }
 
     /// Sends `request` to `address` through the tunnel and reads the head of its answer.
@@ -178,6 +183,30 @@ fn check(hermes: &Hermes, online: &Online, address: SocketAddrV4, profile: Profi
     }
 }
 
+fn ask_held(hermes: &Hermes, online: &Online, address: SocketAddrV4, request: &[u8]) -> io::Result<(u16, Vec<u8>)> {
+    let hold = online.hold().map_err(|fault| io::Error::other(fault.to_string()))?;
+    let mut answer = hermes.ask(address, request, hold.down())?;
+    let status = answer.status();
+    Ok((status, answer.read_body()?))
+}
+
+fn list(
+    hermes: &Hermes,
+    online: &Online,
+    address: SocketAddrV4,
+    profile: Profile,
+) -> Result<Vec<hermes::Session>, String> {
+    let key = match hermes.key() {
+        Ok(Some(key)) => key,
+        Ok(None) => return Err(hermes::NO_KEY.to_string()),
+        Err(e) => return Err(e.to_string()),
+    };
+    let current = hermes.session(profile).ok().flatten();
+    let request = hermes::to_list_request(address, profile, &key).ok_or_else(|| hermes::NO_ANSWER.to_string())?;
+    let (status, body) = ask_held(hermes, online, address, &request).map_err(|e| e.to_string())?;
+    hermes::read_list(status, &body, current.as_ref())
+}
+
 fn work(hermes: Hermes, online: Online, board: Arc<Board<State>>) {
     hermes.data.wait_decided();
     match hermes.key() {
@@ -212,6 +241,29 @@ fn work(hermes: Hermes, online: Online, board: Arc<Board<State>>) {
                 log!("{}", outcome.to_log_line());
                 Report::from_check(outcome)
             }
+            Order::List { address, profile } => Report::from_list(list(&hermes, &online, address, profile)),
+            Order::Current { profile } => match hermes.session(profile) {
+                Ok(Some(session)) => Report::from_current(session),
+                Ok(None) => Report::from_forgotten(),
+                Err(e) => {
+                    log!("hermes: reading the kept session: {e}");
+                    Report::from_current_failed(e.to_string())
+                }
+            },
+            Order::Switch { profile, session } => match hermes.keep_session(profile, &session) {
+                Ok(()) => Report::from_current(session),
+                Err(e) => {
+                    log!("hermes: keeping the session: {e}");
+                    Report::from_current_failed(e.to_string())
+                }
+            },
+            Order::New => match hermes.forget_session() {
+                Ok(()) => Report::from_forgotten(),
+                Err(e) => {
+                    log!("hermes: forgetting the session: {e}");
+                    Report::from_current_failed(e.to_string())
+                }
+            },
         };
         board.lock().add_report(report);
         board.raise();

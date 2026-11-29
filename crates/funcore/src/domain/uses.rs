@@ -54,6 +54,7 @@ impl Use {
                 Destination::Colours => "colours",
                 Destination::Clock => "clock",
                 Destination::Bell => "bell",
+                Destination::Sessions => "sessions",
                 Destination::Passphrase => "passphrase",
                 Destination::SimPin => "pin",
                 Destination::Tunnel => "tunnel",

@@ -118,6 +118,8 @@ pub struct Ui {
     tunnel_standing: Option<crate::domain::tunnel::Standing>,
     has_tunnel_config: Option<bool>,
     has_hermes_key: Option<bool>,
+    current_session: Option<crate::domain::hermes::Kept>,
+    session_profile: Option<crate::domain::hermes::Profile>,
     bells: screen::bell::Bells,
     rundowns: screen::rundowns::Rundowns,
     notice_count: u32,
@@ -158,6 +160,7 @@ pub struct Ui {
     aloud: screen::aloud::Aloud,
     translator: screen::talk::Translator,
     chat: screen::chat::Chat,
+    sessions: screen::sessions::Sessions,
     pokedex: screen::voice::PageScreen,
     web: screen::voice::PageScreen,
     signal: screen::signal::Signal,
@@ -255,6 +258,8 @@ impl Ui {
             tunnel_standing: None,
             has_tunnel_config: None,
             has_hermes_key: None,
+            current_session: None,
+            session_profile: None,
             bells: screen::bell::Bells::new(),
             rundowns: screen::rundowns::Rundowns::new(),
             notice_count: 0,
@@ -295,6 +300,7 @@ impl Ui {
             aloud: screen::aloud::Aloud::new(),
             translator: screen::talk::Translator::new(),
             chat: screen::chat::Chat::new(chat_keys),
+            sessions: screen::sessions::Sessions::new(),
             pokedex: screen::voice::PageScreen::new(pokedex_keys),
             web: screen::voice::PageScreen::new(web_keys),
             signal: screen::signal::Signal::new(signal_keys),
@@ -474,6 +480,7 @@ impl Ui {
             ..settings
         };
         let was_alive = self.does_robot_live();
+        let was_ready = self.has_hermes();
         self.is_awaited = false;
         let is_redesigned = self.settings.theme != settings.theme;
         let is_offset_new = self.settings.offset != settings.offset;
@@ -488,6 +495,10 @@ impl Ui {
         }
         self.deal_menu();
         self.deal_settings();
+        let is_hermes_new = self.has_hermes() != was_ready;
+        if is_hermes_new {
+            self.reveal();
+        }
         let is_debugging = has_changed && self.does_debug_show();
         if is_debugging {
             self.deal_debug();
@@ -496,7 +507,10 @@ impl Ui {
         let is_asking = self.keep_asking();
         // The bell's lines tell each ring by the clock, which stands elsewhere now.
         let is_bell_new = is_offset_new && self.note_bell_change();
-        is_asking || is_bell_new || has_changed && (self.screen.is_none() || self.is_adjusting() || is_debugging)
+        is_asking
+            || is_bell_new
+            || is_hermes_new && self.screen.is_none()
+            || has_changed && (self.screen.is_none() || self.is_adjusting() || is_debugging)
     }
 
     fn theme_home(&mut self) {

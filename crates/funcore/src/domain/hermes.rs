@@ -1,6 +1,7 @@
-//! The Hermes service behind the device's own tunnel: the key it is asked with, the two requests of a check and what they come to, and a conversation's turn.
+//! The Hermes service behind the device's own tunnel: the key it is asked with, a check's requests, the sessions list and the kept current session, and a conversation's turn.
 
-use crate::base::json::{escape, text_at, unescape};
+use crate::base::json::{escape, items, number_at, text_at, unescape, value_at};
+use crate::base::time::Moment;
 use crate::codec::http::{CLOSE, GET, NOT_FOUND, OK, POST, Target, UNAUTHORIZED, USER_AGENT, write_request};
 use crate::domain::settings::Settings;
 use crate::openai::chat::answer::Event;
@@ -20,6 +21,7 @@ pub const FILE: &str = "key";
 /// The file the conversation's session is kept in.
 pub const SESSION_FILE: &str = "session";
 pub const NO_ADDRESS: &str = "no address is set";
+pub const NO_KEY: &str = "no key is kept";
 const NO_TUNNEL: &str = "the tunnel is not up";
 const NO_REQUEST: &str = "the request could not be made";
 pub const NO_ANSWER: &str = "the service did not answer";
@@ -30,13 +32,19 @@ const SESSION_MOST: usize = 128;
 const HEALTH: &str = "/health";
 const SESSIONS: &str = "/api/sessions?limit=1";
 const SESSION: &str = "/api/sessions";
+const SESSION_LIST: &str = "/api/sessions?limit=200&offset=0";
 const CHAT: &str = "/chat/stream";
 const JSON: &str = "application/json";
 const STREAM: &str = "text/event-stream";
-const SESSION_BODY: &[u8] = br#"{"title":"Rabbit R1"}"#;
 const CREATED: u16 = 201;
 const APPROVAL_WORDS: &str = "Hermes asks for an approval the R1 cannot give";
 const NOT_FOLLOWED: &str = "the course was not followed";
+const KEY_REFUSED_WORDS: &str = "the key is refused";
+const NO_SESSION_WORDS: &str = "the service named no session";
+const NO_LIST_WORDS: &str = "the list did not read";
+const UNTITLED: &str = "Untitled";
+const LIST_MOST: usize = 30;
+const PREVIEW_WORDS: usize = 6;
 
 /// A Hermes profile's name: lowercase letters, digits, `-` and `_`, at most 64 bytes.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -116,17 +124,166 @@ fn is_session_id(id: &str) -> bool {
         && id.bytes().all(|byte| byte.is_ascii_graphic() && !matches!(byte, b'/' | b'?' | b'#'))
 }
 
-/// The kept session's text: its profile on one line, its id on the next.
-pub fn to_session_text(profile: Profile, id: &str) -> String {
-    format!("{}\n{}\n", profile.as_str(), id.trim())
+/// A conversation's session: its id, and the title it is shown by where it has one.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct Kept {
+    pub(crate) id: String,
+    pub(crate) title: Option<String>,
 }
 
-/// The id kept under `profile`; none where the text keeps one under another profile or none that reads.
-pub fn parse_session(text: &str, profile: Profile) -> Option<String> {
+/// The kept session's text: its profile on one line, its id on the next, its title on the last.
+pub fn to_session_text(profile: Profile, session: &Kept) -> String {
+    let title: String = session
+        .title
+        .as_deref()
+        .unwrap_or_default()
+        .chars()
+        .map(|character| if character.is_control() { ' ' } else { character })
+        .collect();
+    format!("{}\n{}\n{}\n", profile.as_str(), session.id.trim(), title.trim())
+}
+
+/// The session kept under `profile`; none where the text keeps one under another profile or none that reads.
+pub fn parse_session(text: &str, profile: Profile) -> Option<Kept> {
     let mut lines = text.lines();
     let stored = lines.next()?.trim();
     let id = lines.next()?.trim();
-    (stored == profile.as_str() && is_session_id(id)).then(|| id.to_string())
+    if stored != profile.as_str() || !is_session_id(id) {
+        return None;
+    }
+    let title = lines.next().map(str::trim).filter(|title| !title.is_empty()).map(String::from);
+    Some(Kept { id: id.to_string(), title })
+}
+
+/// A session of the list: what its line shows.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct Session {
+    pub(crate) id: String,
+    pub(crate) title: String,
+    pub(crate) last_active: u64,
+    pub(crate) message_count: u32,
+}
+
+/// The title of a session made at `local` seconds: `Rabbit R1, 28 Nov 19:40`.
+pub fn to_session_title(local: u64) -> String {
+    let moment = Moment::from_seconds(local);
+    format!("Rabbit R1, {} {} {}", moment.day, month_word(moment.month), moment.to_time_text())
+}
+
+fn month_word(month: u8) -> &'static str {
+    ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
+        .get(usize::from(month.saturating_sub(1)))
+        .copied()
+        .unwrap_or("Jan")
+}
+
+// The words of a preview that fit a line's title.
+fn first_words(preview: &str) -> String {
+    let mut text = String::new();
+    for word in preview.split_whitespace().take(PREVIEW_WORDS) {
+        if !text.is_empty() {
+            text.push(' ');
+        }
+        text.push_str(word);
+    }
+    text
+}
+
+fn seconds_at(document: &str, path: &[&str]) -> Option<u64> {
+    number_at::<f64>(document, path).filter(|seconds| *seconds >= 0.0).map(|seconds| seconds as u64)
+}
+
+fn to_session_row(row: &str, current: Option<&str>) -> Option<Session> {
+    let id = text_at(row, &["id"]).map(unescape)?;
+    if !is_session_id(&id) {
+        return None;
+    }
+    let is_current = current == Some(id.as_str());
+    let source = text_at(row, &["source"]).map(unescape).unwrap_or_default();
+    let message_count = number_at::<u64>(row, &["message_count"]).unwrap_or(0);
+    if !is_current && (message_count == 0 || source == "cron") {
+        return None;
+    }
+    let title = text_at(row, &["title"])
+        .map(unescape)
+        .filter(|title| !title.trim().is_empty())
+        .or_else(|| text_at(row, &["preview"]).map(unescape).map(|preview| first_words(&preview)))
+        .filter(|title| !title.is_empty())
+        .unwrap_or_else(|| String::from(UNTITLED));
+    let last_active = seconds_at(row, &["last_active"]).or_else(|| seconds_at(row, &["started_at"])).unwrap_or(0);
+    Some(Session { id, title, last_active, message_count: message_count.min(u64::from(u32::MAX)) as u32 })
+}
+
+fn current_row(current: Option<&Kept>) -> Option<Session> {
+    current.map(|current| Session {
+        id: current.id.clone(),
+        title: current.title.clone().filter(|title| !title.trim().is_empty()).unwrap_or_else(|| String::from(UNTITLED)),
+        last_active: 0,
+        message_count: 0,
+    })
+}
+
+// The rows the device lists: the scheduled jobs leave empty sessions that would crowd out the ones the owner talks in,
+// and the current one stays so its bar can tell it, newest activity first, at most LIST_MOST.
+fn to_listed(rows: Vec<Session>, current: Option<&Kept>) -> Vec<Session> {
+    let current = current_row(current);
+    let mut listed = rows;
+    if let Some(current) = current.as_ref()
+        && !listed.iter().any(|row| row.id == current.id)
+    {
+        listed.push(current.clone());
+    }
+    listed.sort_by_key(|row| core::cmp::Reverse(row.last_active));
+    listed.truncate(LIST_MOST);
+    if let Some(current) = current
+        && !listed.iter().any(|row| row.id == current.id)
+    {
+        listed.pop();
+        listed.push(current);
+    }
+    listed
+}
+
+/// The request of one page of the sessions list.
+pub fn to_list_request(address: SocketAddrV4, profile: Profile, key: &str) -> Option<Vec<u8>> {
+    to_request(address, &to_profile_path(profile, SESSION_LIST), Some(key))
+}
+
+/// The rows a sessions answer lists, or why it gave none.
+pub fn read_list(status: u16, body: &[u8], current: Option<&Kept>) -> Result<Vec<Session>, String> {
+    match status {
+        OK => {
+            let text = core::str::from_utf8(body).map_err(|_| String::from(NO_LIST_WORDS))?;
+            let data = value_at(text, &["data"]).filter(|data| data.starts_with('['));
+            data.map(|_| {
+                items(text, &["data"])
+                    .filter_map(|row| to_session_row(row, current.map(|kept| kept.id.as_str())))
+                    .collect()
+            })
+            .map(|rows| to_listed(rows, current))
+            .ok_or_else(|| String::from(NO_LIST_WORDS))
+        }
+        UNAUTHORIZED => Err(String::from(KEY_REFUSED_WORDS)),
+        other => Err(format!("the service did not answer: status {other}")),
+    }
+}
+
+// The request that makes a session with that title.
+fn to_create_request(address: SocketAddrV4, profile: Profile, key: &str, title: &str) -> Option<Vec<u8>> {
+    let body = format!("{{\"title\":\"{}\"}}", escape(title));
+    to_post(address, &to_profile_path(profile, SESSION), key, JSON, body.as_bytes())
+}
+
+// The session a create answer made, or why it made none.
+fn read_created(status: u16, body: &[u8], title: &str) -> Result<Kept, String> {
+    match status {
+        CREATED => {
+            let id = session_id(body).ok_or_else(|| String::from(NO_SESSION_WORDS))?;
+            Ok(Kept { id, title: Some(title.to_string()) })
+        }
+        UNAUTHORIZED => Err(String::from(KEY_REFUSED_WORDS)),
+        other => Err(format!("the service did not answer: status {other}")),
+    }
 }
 
 // Target::parse takes only TLS, and the tunnel is the one way plain HTTP goes.
@@ -333,7 +490,7 @@ impl Machine {
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub enum TurnStep {
     CreateSession(Vec<u8>),
-    KeepSession(String),
+    KeepSession(Kept),
     SendTurn(Vec<u8>),
     Listen,
     Done(TurnResult),
@@ -411,23 +568,47 @@ fn to_failure(data: &str, fallback: &str) -> String {
 #[derive(Default)]
 pub struct Stream {
     events: EventStream,
+    first_reply: Option<Duration>,
+    end: Option<Duration>,
+    tools: u32,
 }
 
 impl Stream {
     /// Hands on what each event `bytes` complete says of the reply, and holds an event that has not ended.
-    pub fn take(&mut self, bytes: &[u8], mut on_event: impl FnMut(StreamEvent)) {
-        self.events.take_named(bytes, |name, data| {
+    pub fn take(&mut self, bytes: &[u8], elapsed: Duration, mut on_event: impl FnMut(StreamEvent)) {
+        let Stream { events, first_reply, end, tools } = self;
+        events.take_named(bytes, |name, data| {
+            if name == "assistant.delta" && first_reply.is_none() {
+                *first_reply = Some(elapsed);
+            }
+            if name == "tool.started" {
+                *tools += 1;
+            }
             if let Some(event) = to_stream_event(name, data) {
+                if matches!(event, StreamEvent::End(_)) && end.is_none() {
+                    *end = Some(elapsed);
+                }
                 on_event(event);
             }
         });
+    }
+
+    /// The log line of the turn's stream: its first reply, its end, its tools and how it ended.
+    pub fn to_log_line(&self, result: &TurnResult) -> String {
+        let first = self.first_reply.map_or_else(|| "never came".to_string(), |at| format!("in {} ms", at.as_millis()));
+        let end = self.end.map_or_else(|| "never came".to_string(), |at| format!("in {} ms", at.as_millis()));
+        format!(
+            "hermes: the turn's first reply {first}, its end {end}, {} tool.started, {}",
+            self.tools,
+            result.to_words()
+        )
     }
 }
 
 enum TurnPhase {
     Start,
     Creating,
-    Keep(String),
+    Keep(Kept),
     Keeping,
     Send,
     Sending,
@@ -435,21 +616,29 @@ enum TurnPhase {
     Done(TurnResult),
 }
 
-/// The course of one turn, made from the address, the profile, the key, the session kept or none, and the message's text.
+/// The course of one turn, made from the address, the profile, the key, the session kept or none, the message's text and the title a session it makes goes by.
 pub struct Turn {
     address: SocketAddrV4,
     profile: Profile,
     key: String,
-    session: Option<String>,
+    session: Option<Kept>,
     message: String,
+    title: String,
     phase: TurnPhase,
     retried: bool,
 }
 
 impl Turn {
     /// A turn of the message through the session kept or none.
-    pub fn new(address: SocketAddrV4, profile: Profile, key: String, session: Option<String>, message: String) -> Turn {
-        Turn { address, profile, key, session, message, phase: TurnPhase::Start, retried: false }
+    pub fn new(
+        address: SocketAddrV4,
+        profile: Profile,
+        key: String,
+        session: Option<Kept>,
+        message: String,
+        title: String,
+    ) -> Turn {
+        Turn { address, profile, key, session, message, title, phase: TurnPhase::Start, retried: false }
     }
 
     /// What the turn does next: a request, an id to keep, the stream to read, or what it came to.
@@ -469,9 +658,9 @@ impl Turn {
                         None => return self.finish(TurnResult::Unreached(NO_REQUEST.to_string())),
                     }
                 }
-                TurnPhase::Keep(id) => {
+                TurnPhase::Keep(session) => {
                     self.phase = TurnPhase::Keeping;
-                    return TurnStep::KeepSession(id);
+                    return TurnStep::KeepSession(session);
                 }
                 TurnPhase::Send => match self.send_request() {
                     Some(request) => {
@@ -502,12 +691,12 @@ impl Turn {
         match &self.phase {
             TurnPhase::Creating => {
                 self.phase = match status {
-                    CREATED => match session_id(body) {
-                        Some(id) => {
-                            self.session = Some(id.clone());
-                            TurnPhase::Keep(id)
+                    CREATED => match read_created(status, body, &self.title) {
+                        Ok(session) => {
+                            self.session = Some(session.clone());
+                            TurnPhase::Keep(session)
                         }
-                        None => TurnPhase::Done(TurnResult::Failed("the service named no session".to_string())),
+                        Err(words) => TurnPhase::Done(TurnResult::Failed(words)),
                     },
                     UNAUTHORIZED => TurnPhase::Done(TurnResult::KeyRefused),
                     other => TurnPhase::Done(TurnResult::Status(other)),
@@ -554,11 +743,11 @@ impl Turn {
     }
 
     fn create_request(&self) -> Option<Vec<u8>> {
-        to_post(self.address, &to_profile_path(self.profile, SESSION), &self.key, JSON, SESSION_BODY)
+        to_create_request(self.address, self.profile, &self.key, &self.title)
     }
 
     fn send_request(&self) -> Option<Vec<u8>> {
-        let id = self.session.as_deref()?;
+        let id = self.session.as_ref()?.id.as_str();
         let path = to_profile_path(self.profile, &format!("{SESSION}/{id}{CHAT}"));
         let body = format!("{{\"message\":\"{}\"}}", escape(&self.message));
         to_post(self.address, &path, &self.key, STREAM, body.as_bytes())
@@ -576,6 +765,17 @@ fn session_id(body: &[u8]) -> Option<String> {
     is_session_id(&id).then_some(id)
 }
 
+/// What became of the current session.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub enum Current {
+    /// The session changed to this one.
+    Session(Kept),
+    /// The session changed to none.
+    None,
+    /// The change did not happen, with why.
+    Failed(String),
+}
+
 /// The part's report.
 #[derive(Default, Debug, PartialEq, Eq)]
 pub struct Report {
@@ -585,6 +785,10 @@ pub struct Report {
     pub store: Option<Result<(), String>>,
     /// The console's answer to a check.
     pub check: Option<Result<String, String>>,
+    // The list of sessions, as it came, or why it did not.
+    pub(crate) sessions: Option<Result<Vec<Session>, String>>,
+    /// What became of the current session.
+    pub current: Option<Current>,
 }
 
 impl Report {
@@ -603,11 +807,33 @@ impl Report {
         Report { check: Some(outcome.to_answer()), ..Report::default() }
     }
 
+    /// The report of the sessions list.
+    pub fn from_list(list: Result<Vec<Session>, String>) -> Report {
+        Report { sessions: Some(list), ..Report::default() }
+    }
+
+    /// The report of a session switched to.
+    pub fn from_current(current: Kept) -> Report {
+        Report { current: Some(Current::Session(current)), ..Report::default() }
+    }
+
+    /// The report of a session forgotten.
+    pub fn from_forgotten() -> Report {
+        Report { current: Some(Current::None), ..Report::default() }
+    }
+
+    /// The report of a session that could not be changed.
+    pub fn from_current_failed(reason: String) -> Report {
+        Report { current: Some(Current::Failed(reason)), ..Report::default() }
+    }
+
     fn merge(self, newer: Report) -> Report {
         Report {
             has_key: newer.has_key.or(self.has_key),
             store: newer.store.or(self.store),
             check: newer.check.or(self.check),
+            sessions: newer.sessions.or(self.sessions),
+            current: newer.current.or(self.current),
         }
     }
 }
@@ -618,6 +844,14 @@ pub enum Order {
     Forget,
     // The address the tunnel routes, the profile, and whether the tunnel carries a request.
     Check { address: SocketAddrV4, profile: Profile, carries: bool },
+    // The address the tunnel routes and the profile whose sessions are listed.
+    List { address: SocketAddrV4, profile: Profile },
+    // The profile whose kept session is read.
+    Current { profile: Profile },
+    // The session switched to, which keeps its id and title.
+    Switch { profile: Profile, session: Kept },
+    // Forgets the kept session, so the next turn makes one.
+    New,
 }
 
 /// The state the part's thread and the main loop share.
@@ -698,6 +932,78 @@ mod tests {
         assert_eq!(parse_key("key\r\x00"), None, "nor does a control character belong in one");
         assert_eq!(to_file_text(" secret-key "), "secret-key\n");
         assert_eq!(parse_key(&to_file_text("secret-key")), Some("secret-key"));
+    }
+
+    #[test]
+    fn list_request_bytes() {
+        let request = to_list_request(ADDRESS, Profile::default(), "secret-key").unwrap();
+        let text = String::from_utf8(request).unwrap();
+        assert!(text.starts_with("GET /p/post-assistant/api/sessions?limit=200&offset=0 HTTP/1.1\r\n"));
+        assert!(text.contains("Authorization: Bearer secret-key\r\n"));
+        assert!(text.ends_with("\r\n\r\n"), "one page of the list, asked for with the key");
+    }
+
+    const LIST_ANSWER: &str = r#"{"object":"list","data":[
+        {"id":"old","title":"Old words","preview":null,"source":"api_server","message_count":3,"last_active":95.5,"started_at":90.125},
+        {"id":"cron","title":"Scheduled","source":"cron","message_count":0,"last_active":100.0},
+        {"id":"empty","title":null,"preview":"never said","source":"api_server","message_count":0,"last_active":100.0},
+        {"id":"preview","title":null,"preview":"Hello there my friend how are you today","source":"local","message_count":2,"last_active":101.25},
+        {"id":"new","title":"New words","source":"api_server","message_count":1,"last_active":200.0}
+    ],"limit":200,"offset":0,"has_more":false}"#;
+
+    #[test]
+    fn list_rows_read_and_filtered() {
+        let current = Kept { id: "rabbit".to_string(), title: Some("Rabbit R1".to_string()) };
+        let rows = read_list(OK, LIST_ANSWER.as_bytes(), Some(&current)).unwrap();
+        assert_eq!(
+            rows.iter().map(|row| (row.id.as_str(), row.title.as_str())).collect::<Vec<_>>(),
+            [
+                ("new", "New words"),
+                ("preview", "Hello there my friend how are"),
+                ("old", "Old words"),
+                ("rabbit", "Rabbit R1")
+            ],
+            "newest activity first, a preview for a missing title, the current one always"
+        );
+        assert_eq!(rows[2].last_active, 95, "a fractional second is its whole part");
+        assert_eq!(rows[2].message_count, 3);
+    }
+
+    #[test]
+    fn list_bound() {
+        let mut data = String::new();
+        for at in 0..35 {
+            data.push_str(&format!(
+                "{{\"id\":\"s{at}\",\"title\":\"S {at}\",\"source\":\"api_server\",\"message_count\":1,\"last_active\":{}}},",
+                1_000 - at
+            ));
+        }
+        data.push_str("{\"id\":\"current\",\"title\":\"Rabbit R1\",\"source\":\"api_server\",\"message_count\":1,\"last_active\":1}");
+        let answer = format!("{{\"data\":[{data}]}}");
+        let current = Kept { id: "current".to_string(), title: Some("Rabbit R1".to_string()) };
+        let rows = read_list(OK, answer.as_bytes(), Some(&current)).unwrap();
+        assert_eq!(rows.len(), LIST_MOST, "at most thirty rows");
+        assert_eq!(rows[0].id, "s0", "the newest is first");
+        assert!(rows.iter().any(|row| row.id == "current"), "the current session is within the bound");
+    }
+
+    #[test]
+    fn list_failures() {
+        assert_eq!(read_list(OK, b"{}", None), Err(NO_LIST_WORDS.to_string()));
+        assert_eq!(read_list(OK, b"not json", None), Err(NO_LIST_WORDS.to_string()));
+        assert_eq!(read_list(UNAUTHORIZED, b"", None), Err(KEY_REFUSED_WORDS.to_string()));
+        assert_eq!(read_list(500, b"", None), Err("the service did not answer: status 500".to_string()));
+    }
+
+    #[test]
+    fn created_session_read() {
+        assert_eq!(
+            read_created(CREATED, br#"{"session":{"id":"sess_1"}}"#, "Rabbit R1"),
+            Ok(Kept { id: "sess_1".to_string(), title: Some("Rabbit R1".to_string()) })
+        );
+        assert_eq!(read_created(CREATED, b"{}", "Rabbit R1"), Err(NO_SESSION_WORDS.to_string()));
+        assert_eq!(read_created(UNAUTHORIZED, b"", "Rabbit R1"), Err(KEY_REFUSED_WORDS.to_string()));
+        assert_eq!(read_created(500, b"", "Rabbit R1"), Err("the service did not answer: status 500".to_string()));
     }
 
     fn sent(step: Step) -> String {
@@ -868,12 +1174,45 @@ mod tests {
     }
 
     #[test]
+    fn session_reports() {
+        let session = Kept { id: "sess_1".to_string(), title: Some("Rabbit R1".to_string()) };
+        let row =
+            Session { id: "sess_1".to_string(), title: "Rabbit R1".to_string(), last_active: 7, message_count: 2 };
+        assert_eq!(Report::from_list(Ok(Vec::from([row.clone()]))).sessions, Some(Ok(Vec::from([row]))));
+        assert_eq!(
+            Report::from_current(session.clone()).current,
+            Some(Current::Session(session.clone())),
+            "a switch keeps its title"
+        );
+        assert_eq!(
+            Report::from_forgotten().current,
+            Some(Current::None),
+            "a forgotten session is told apart from one that was not"
+        );
+        assert_eq!(
+            Report::from_current_failed("the partition is full".into()).current,
+            Some(Current::Failed("the partition is full".into())),
+            "a session that could not be switched reports why"
+        );
+        let mut state = State::default();
+        state.add_report(Report::from_current(session.clone()));
+        assert_eq!(state.take_report().current, Some(Current::Session(session)), "the current session is told once");
+        state.add_report(Report::from_forgotten());
+        assert_eq!(state.take_report().current, Some(Current::None), "none is told as none");
+    }
+
+    #[test]
     fn merged_reports() {
-        let earlier = Report { has_key: Some(true), store: Some(Ok(())), check: Some(Err("key refused".into())) };
-        let later = Report { has_key: None, store: None, check: Some(Ok("ok".into())) };
+        let earlier = Report {
+            has_key: Some(true),
+            store: Some(Ok(())),
+            check: Some(Err("key refused".into())),
+            ..Report::default()
+        };
+        let later = Report { has_key: None, store: None, check: Some(Ok("ok".into())), ..Report::default() };
         assert_eq!(
             earlier.merge(later),
-            Report { has_key: Some(true), store: Some(Ok(())), check: Some(Ok("ok".into())) },
+            Report { has_key: Some(true), store: Some(Ok(())), check: Some(Ok("ok".into())), ..Report::default() },
             "each field keeps the last it was told"
         );
         assert_eq!(
@@ -924,9 +1263,12 @@ mod tests {
     #[test]
     fn session_text_round_trip() {
         let profile = Profile::default();
-        let text = to_session_text(profile, "sess_1");
-        assert_eq!(text, "post-assistant\nsess_1\n");
-        assert_eq!(parse_session(&text, profile), Some("sess_1".to_string()));
+        let session = Kept { id: "sess_1".to_string(), title: Some("Rabbit R1, 28 Nov 19:40".to_string()) };
+        let text = to_session_text(profile, &session);
+        assert_eq!(text, "post-assistant\nsess_1\nRabbit R1, 28 Nov 19:40\n");
+        assert_eq!(parse_session(&text, profile), Some(session));
+        let without_title = Kept { id: "sess_1".to_string(), title: None };
+        assert_eq!(parse_session("post-assistant\nsess_1\n", profile), Some(without_title), "an older file has none");
         assert_eq!(
             parse_session(&text, Profile::parse("laptop").unwrap()),
             None,
@@ -934,6 +1276,27 @@ mod tests {
         );
         assert_eq!(parse_session("post-assistant\n", profile), None);
         assert_eq!(parse_session("post-assistant\na/b\n", profile), None, "an id the path cannot hold");
+    }
+
+    #[test]
+    fn session_title_words() {
+        assert_eq!(to_session_title(1_795_894_800), "Rabbit R1, 28 Nov 19:40");
+        assert_eq!(to_session_title(1_767_604_020), "Rabbit R1, 5 Jan 09:07");
+    }
+
+    fn kept(id: &str) -> Kept {
+        Kept { id: id.to_string(), title: None }
+    }
+
+    fn turn(session: Option<&str>, message: &str) -> Turn {
+        Turn::new(
+            ADDRESS,
+            Profile::default(),
+            "secret-key".to_string(),
+            session.map(kept),
+            message.to_string(),
+            "Rabbit R1".to_string(),
+        )
     }
 
     fn turn_request(step: TurnStep) -> String {
@@ -950,7 +1313,14 @@ mod tests {
         assert!(sent(machine.next_step()).starts_with("GET /p/laptop/health HTTP/1.1\r\n"));
         machine.take_answer(OK, MS);
         assert!(sent(machine.next_step()).starts_with("GET /p/laptop/api/sessions?limit=1 HTTP/1.1\r\n"));
-        let mut turn = Turn::new(ADDRESS, profile, "secret-key".to_string(), Some("sess_1".to_string()), "hi".into());
+        let mut turn = Turn::new(
+            ADDRESS,
+            profile,
+            "secret-key".to_string(),
+            Some(kept("sess_1")),
+            "hi".into(),
+            "Rabbit R1".into(),
+        );
         assert!(
             turn_request(turn.next_step()).starts_with("POST /p/laptop/api/sessions/sess_1/chat/stream HTTP/1.1\r\n")
         );
@@ -960,27 +1330,34 @@ mod tests {
     fn session_request() {
         let user_agent = format!("User-Agent: {USER_AGENT}\r\n");
         let profile = Profile::parse("laptop").unwrap();
-        let mut turn = Turn::new(ADDRESS, profile, "secret-key".to_string(), None, "hello".to_string());
+        let title = "Rabbit R1, 28 Nov 19:40";
+        let mut turn =
+            Turn::new(ADDRESS, profile, "secret-key".to_string(), None, "hello".to_string(), title.to_string());
         let request = turn_request(turn.next_step());
         assert_eq!(
             request,
             format!(
-                "POST /p/laptop/api/sessions HTTP/1.1\r\nHost: 10.2.0.5:8642\r\n{user_agent}Accept: application/json\r\nContent-Type: application/json\r\nAuthorization: Bearer secret-key\r\nContent-Length: {}\r\n\r\n{}",
-                SESSION_BODY.len(),
-                String::from_utf8_lossy(SESSION_BODY)
+                "POST /p/laptop/api/sessions HTTP/1.1\r\nHost: 10.2.0.5:8642\r\n{user_agent}Accept: application/json\r\nContent-Type: application/json\r\nAuthorization: Bearer secret-key\r\nContent-Length: {}\r\n\r\n{{\"title\":\"{title}\"}}",
+                12 + title.len()
             ),
             "a session is made under the profile, with the key and the title"
         );
         turn.take_status(CREATED, br#"{"object":"hermes.session","session":{"id":"sess_1"}}"#);
-        assert_eq!(turn.next_step(), TurnStep::KeepSession("sess_1".to_string()));
+        assert_eq!(
+            turn.next_step(),
+            TurnStep::KeepSession(Kept { id: "sess_1".to_string(), title: Some(title.to_string()) })
+        );
     }
 
     #[test]
     fn turn_without_session() {
-        let mut turn = Turn::new(ADDRESS, Profile::default(), "secret-key".to_string(), None, "hello".to_string());
+        let mut turn = turn(None, "hello");
         assert!(matches!(turn.next_step(), TurnStep::CreateSession(_)), "a session is made first");
         turn.take_status(CREATED, br#"{"session":{"id":"sess_1"}}"#);
-        assert_eq!(turn.next_step(), TurnStep::KeepSession("sess_1".to_string()));
+        assert_eq!(
+            turn.next_step(),
+            TurnStep::KeepSession(Kept { id: "sess_1".to_string(), title: Some("Rabbit R1".to_string()) })
+        );
         turn.take_kept(Ok(()));
         let request = turn_request(turn.next_step());
         assert!(request.starts_with("POST /p/post-assistant/api/sessions/sess_1/chat/stream HTTP/1.1\r\n"));
@@ -996,8 +1373,7 @@ mod tests {
 
     #[test]
     fn turn_with_kept_session() {
-        let mut turn =
-            Turn::new(ADDRESS, Profile::default(), "secret-key".to_string(), Some("sess_1".to_string()), "hi".into());
+        let mut turn = turn(Some("sess_1"), "hi");
         let request = turn_request(turn.next_step());
         assert!(request.contains("/api/sessions/sess_1/chat/stream"), "the kept session is sent to at once");
         turn.take_status(OK, b"");
@@ -1006,13 +1382,15 @@ mod tests {
 
     #[test]
     fn turn_session_gone_then_new() {
-        let mut turn =
-            Turn::new(ADDRESS, Profile::default(), "secret-key".to_string(), Some("old".to_string()), "hi".into());
+        let mut turn = turn(Some("old"), "hi");
         assert!(matches!(turn.next_step(), TurnStep::SendTurn(_)));
         turn.take_status(NOT_FOUND, b"");
         assert!(matches!(turn.next_step(), TurnStep::CreateSession(_)), "a gone session is made anew once");
         turn.take_status(CREATED, br#"{"session":{"id":"new"}}"#);
-        assert_eq!(turn.next_step(), TurnStep::KeepSession("new".to_string()));
+        assert_eq!(
+            turn.next_step(),
+            TurnStep::KeepSession(Kept { id: "new".to_string(), title: Some("Rabbit R1".to_string()) })
+        );
         turn.take_kept(Ok(()));
         let request = turn_request(turn.next_step());
         assert!(request.contains("/api/sessions/new/chat/stream"), "the turn is sent again to the new session");
@@ -1022,8 +1400,7 @@ mod tests {
 
     #[test]
     fn turn_session_gone_twice() {
-        let mut turn =
-            Turn::new(ADDRESS, Profile::default(), "secret-key".to_string(), Some("old".to_string()), "hi".into());
+        let mut turn = turn(Some("old"), "hi");
         turn.next_step();
         turn.take_status(NOT_FOUND, b"");
         turn.next_step();
@@ -1037,12 +1414,11 @@ mod tests {
 
     #[test]
     fn turn_key_refused() {
-        let mut create = Turn::new(ADDRESS, Profile::default(), "secret-key".to_string(), None, "hi".into());
+        let mut create = turn(None, "hi");
         create.next_step();
         create.take_status(UNAUTHORIZED, b"");
         assert_eq!(create.next_step(), TurnStep::Done(TurnResult::KeyRefused));
-        let mut send =
-            Turn::new(ADDRESS, Profile::default(), "secret-key".to_string(), Some("sess".into()), "hi".into());
+        let mut send = turn(Some("sess"), "hi");
         send.next_step();
         send.take_status(UNAUTHORIZED, b"");
         assert_eq!(send.next_step(), TurnStep::Done(TurnResult::KeyRefused));
@@ -1050,12 +1426,11 @@ mod tests {
 
     #[test]
     fn turn_other_status() {
-        let mut create = Turn::new(ADDRESS, Profile::default(), "secret-key".to_string(), None, "hi".into());
+        let mut create = turn(None, "hi");
         create.next_step();
         create.take_status(500, b"");
         assert_eq!(create.next_step(), TurnStep::Done(TurnResult::Status(500)));
-        let mut send =
-            Turn::new(ADDRESS, Profile::default(), "secret-key".to_string(), Some("sess".into()), "hi".into());
+        let mut send = turn(Some("sess"), "hi");
         send.next_step();
         send.take_status(503, b"");
         assert_eq!(send.next_step(), TurnStep::Done(TurnResult::Status(503)));
@@ -1063,17 +1438,17 @@ mod tests {
 
     #[test]
     fn turn_failures() {
-        let mut named = Turn::new(ADDRESS, Profile::default(), "secret-key".to_string(), None, "hi".into());
+        let mut named = turn(None, "hi");
         named.next_step();
         named.take_status(CREATED, b"{}");
         assert_eq!(named.next_step(), TurnStep::Done(TurnResult::Failed("the service named no session".to_string())));
-        let mut not_kept = Turn::new(ADDRESS, Profile::default(), "secret-key".to_string(), None, "hi".into());
+        let mut not_kept = turn(None, "hi");
         not_kept.next_step();
         not_kept.take_status(CREATED, br#"{"session":{"id":"sess"}}"#);
         not_kept.next_step();
         not_kept.take_kept(Err("the partition is full".to_string()));
         assert_eq!(not_kept.next_step(), TurnStep::Done(TurnResult::NotKept("the partition is full".to_string())));
-        let mut unreached = Turn::new(ADDRESS, Profile::default(), "secret-key".to_string(), None, "hi".into());
+        let mut unreached = turn(None, "hi");
         unreached.next_step();
         unreached.take_error("connection refused".to_string());
         assert_eq!(unreached.next_step(), TurnStep::Done(TurnResult::Unreached("connection refused".into())));
@@ -1082,7 +1457,7 @@ mod tests {
     fn stream_events(bytes: &[u8]) -> Vec<StreamEvent> {
         let mut stream = Stream::default();
         let mut events = Vec::new();
-        stream.take(bytes, |event| events.push(event));
+        stream.take(bytes, Duration::ZERO, |event| events.push(event));
         events
     }
 
@@ -1102,10 +1477,29 @@ mod tests {
         for cut in 1..TURN_STREAM.len() {
             let mut stream = Stream::default();
             let mut events = Vec::new();
-            stream.take(&TURN_STREAM[..cut], |event| events.push(event));
-            stream.take(&TURN_STREAM[cut..], |event| events.push(event));
+            stream.take(&TURN_STREAM[..cut], Duration::ZERO, |event| events.push(event));
+            stream.take(&TURN_STREAM[cut..], Duration::ZERO, |event| events.push(event));
             assert_eq!(events, expected, "cut at {cut}");
         }
+    }
+
+    #[test]
+    fn stream_timing_line() {
+        let mut stream = Stream::default();
+        stream.take(b"event: tool.started\ndata: {}\n\n", Duration::from_millis(3), |_| {});
+        stream.take(b"event: assistant.delta\ndata: {\"delta\":\"Hi\"}\n\n", Duration::from_millis(7), |_| {});
+        stream.take(b"event: assistant.delta\ndata: {\"delta\":\"!\"}\n\n", Duration::from_millis(9), |_| {});
+        stream.take(b"event: run.completed\ndata: {}\n\n", Duration::from_millis(12), |_| {});
+        assert_eq!(
+            stream.to_log_line(&TurnResult::Completed),
+            "hermes: the turn's first reply in 7 ms, its end in 12 ms, 1 tool.started, the turn was answered",
+            "the first reply is the first delta, the end its end, and only a tool started counts"
+        );
+        assert_eq!(
+            Stream::default().to_log_line(&TurnResult::KeyRefused),
+            "hermes: the turn's first reply never came, its end never came, 0 tool.started, the key is refused",
+            "a turn that read no stream tells so"
+        );
     }
 
     #[test]

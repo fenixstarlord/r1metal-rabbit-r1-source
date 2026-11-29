@@ -322,6 +322,9 @@ impl App {
         if let Some(order) = self.host.requests.hermes.take() {
             self.parts.hermes.ask(order);
         }
+        if let Some(order) = self.ui.take_session_order() {
+            self.parts.hermes.ask(order);
+        }
     }
 
     fn steer_radio(&mut self) {

@@ -764,7 +764,11 @@ impl Ui {
 
     pub(super) fn view_chat<'a>(&'a self, word: &'a mut String, now_ns: u64) -> View<'a> {
         if !self.chat.voice.write_word(now_ns, word) {
-            word.push_str(if self.chat.is_muted { MUTED } else { HOLD_TO_TALK });
+            if let Some(title) = self.session_title().filter(|_| !self.chat.is_muted && self.has_hermes()) {
+                word.push_str(title);
+            } else {
+                word.push_str(if self.chat.is_muted { MUTED } else { HOLD_TO_TALK });
+            }
         }
         let word: &'a str = word;
         let state = if self.chat.is_muted { MUTED } else { VOICE };

@@ -174,7 +174,8 @@ Passed on the R1 2026-11-28 over the Hermes site's WiFi. `r1 sh chat hello`: the
 R1 made its session `Rabbit R1` on `post-assistant`, and the reply was kept in the day's file and spoken in
 two passages, the reader's session standing 1.8 s after the turn began. A held-button turn: the recording
 written down in 2.5 s, the first passage spoken 37 s later, the reading over after 61 s. Hermes's own time
-to its first words is not logged yet.
+to its first words was not logged then; phase 3 adds it to the turn's log line
+(`hermes::Stream::to_log_line`).
 
 **3. Sessions**
 List, new, switch, current session kept across restarts and shown in the bar. Check: a session started on

@@ -27,6 +27,7 @@ use r1_funcore::openai::transcript::Subject;
 use std::ffi::CStr;
 use std::io::Read;
 use std::net::SocketAddrV4;
+use std::time::Instant;
 
 impl Worker for Robot {
     type State = Turns;
@@ -226,13 +227,14 @@ impl Shared<Robot> {
                 return;
             }
         };
-        let mut turn = Turn::new(address, profile, key, session, message);
+        let mut turn = Turn::new(address, profile, key, session, message, hermes::to_session_title(clock::local()));
         self.board.lock().job.begin_answer();
         let has_voice = self.begin_voice();
         let mut reply = Reply::new(has_voice);
         self.set_thinking();
         reply.begin_round(Moment::from_seconds(clock::local()).to_time_text());
-        let mut connection: Option<Connection> = None;
+        let mut connection: Option<(Connection, Instant)> = None;
+        let mut stream = Stream::default();
         let mut text = String::new();
         let result = loop {
             match turn.next_step() {
@@ -246,20 +248,25 @@ impl Shared<Robot> {
                     }
                     Err(e) => turn.take_error(e.to_string()),
                 },
-                TurnStep::KeepSession(id) => {
-                    let result = self.job.hermes.keep_session(profile, &id).map_err(|e| e.to_string());
+                TurnStep::KeepSession(session) => {
+                    let result = self.job.hermes.keep_session(profile, &session).map_err(|e| e.to_string());
                     turn.take_kept(result);
                 }
-                TurnStep::SendTurn(request) => match self.job.hermes.ask(address, &request, down) {
-                    Ok(answer) => {
-                        let status = answer.status();
-                        turn.take_status(status, b"");
-                        connection = Some(answer);
+                TurnStep::SendTurn(request) => {
+                    let sent = Instant::now();
+                    match self.job.hermes.ask(address, &request, down) {
+                        Ok(answer) => {
+                            let status = answer.status();
+                            turn.take_status(status, b"");
+                            connection = Some((answer, sent));
+                        }
+                        Err(e) => turn.take_error(e.to_string()),
                     }
-                    Err(e) => turn.take_error(e.to_string()),
-                },
+                }
                 TurnStep::Listen => match connection.take() {
-                    Some(answer) => text = self.take_hermes_stream(answer, &mut turn, &mut reply),
+                    Some((answer, sent)) => {
+                        text = self.take_hermes_stream(answer, sent, &mut turn, &mut reply, &mut stream);
+                    }
                     None => turn.take_error(hermes::NO_ANSWER.to_string()),
                 },
                 TurnStep::Done(result) => break result,
@@ -271,6 +278,7 @@ impl Shared<Robot> {
             self.board.raise();
         }
         self.set_current(None);
+        log!("{}", stream.to_log_line(&result));
         match result {
             TurnResult::Completed => {
                 if !text.is_empty() {
@@ -279,15 +287,20 @@ impl Shared<Robot> {
                 self.set_phase(Phase::Idle);
             }
             result => {
-                log!("{}", result.to_log_line());
                 self.fail(&Fault::Temporary(result.to_log_line()));
             }
         }
     }
 
-    fn take_hermes_stream(&self, mut connection: Connection, turn: &mut Turn, reply: &mut Reply) -> String {
+    fn take_hermes_stream(
+        &self,
+        mut connection: Connection,
+        sent: Instant,
+        turn: &mut Turn,
+        reply: &mut Reply,
+        stream: &mut Stream,
+    ) -> String {
         connection.set_timeout(TIMEOUT);
-        let mut stream = Stream::default();
         let mut text = String::new();
         let mut chunk = [0u8; READ_BYTES];
         let mut is_ended = false;
@@ -295,7 +308,7 @@ impl Shared<Robot> {
             match connection.read(&mut chunk) {
                 Ok(0) => break,
                 Ok(count) => {
-                    stream.take(&chunk[..count], |event| {
+                    stream.take(&chunk[..count], sent.elapsed(), |event| {
                         if is_ended {
                             return;
                         }

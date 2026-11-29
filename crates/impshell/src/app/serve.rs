@@ -282,7 +282,7 @@ impl App {
 
     fn serve_hermes(&mut self, pass: &mut Pass) {
         let report = self.parts.hermes.latest();
-        self.ui.take_hermes_report(&report);
+        self.cycle.note_change(self.ui.take_hermes_report(&report));
         if let Some(result) = report.store {
             pass.add_power(self.host.answer_keep(result, &mut self.ui, self.parts.modem.is_usable()));
         }

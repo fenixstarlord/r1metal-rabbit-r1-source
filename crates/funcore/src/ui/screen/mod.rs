@@ -23,6 +23,7 @@ pub(super) mod roll;
 pub(super) mod rundowns;
 pub(super) mod safe;
 pub(super) mod seat;
+pub(super) mod sessions;
 mod settings;
 mod shows;
 pub(super) mod signal;
@@ -82,6 +83,7 @@ pub(super) enum Screen {
     Reader,
     Talk,
     Chat,
+    Sessions,
     Pokedex,
     Web,
     Link,
