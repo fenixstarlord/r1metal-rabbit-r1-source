@@ -134,12 +134,27 @@ Do it in this order, and stop at the first step that fails:
    before sleep, its log lines; every decision in `funcore`. A request waits for the tunnel's session: the
    spike's first fetch of each stay took 1.0 to 1.2 s, because `Peer` drops a packet sent before a session
    stands and the kernel sends its SYN again only a second later.
+   Done 2026-11-28 (`domain::tunnel`, `tunnel/`, the verbs `hermes ADDRESS:PORT` and `tunnel hermes`). On
+   the R1 the tunnel came up 8 ms after its interface stood, made its session anew every 180 s in 6 to
+   8 ms with nothing sent, went off 29 to 44 ms after the screen went off for sleep, and was up again 718 ms
+   after a wake on the Hermes site's WiFi.
 4. Plain HTTP only through a tunnel; console verbs for the Hermes tunnel config, the Hermes address and key.
+   Done 2026-11-28 (`domain::hermes`, `hermes/`, `net::dial::connect_through`, the verbs `hermes key` and
+   `hermes check`). A plain connection is bound to the tunnel's interface before it connects, so it
+   leaves no other way. The UniFi firewall lets the R1's tunnel address reach the Mac's port 8642 alone:
+   from the R1, port 5000 on the Mac, which answers on the LAN, stayed silent through the tunnel.
 
 Check: a console verb fetches Hermes `GET /health` through the tunnel from outside the Hermes site, again
 on the Hermes site's WiFi, and again after a sleep and wake. Record how long from wake to first byte.
 Until the R1 has a SIM, outside is a phone's hotspot on its carrier's network, WiFi to the R1; the same
 check over the R1's own LTE with WiFi off, and the IPv6-only APN's, wait for the SIM.
+Results 2026-11-28, `hermes check` (`/health`, then a sessions call with the key):
+- The Hermes site's WiFi: the service answered in 15 to 29 ms.
+- A neighbour's WiFi, outside the Hermes site but no carrier's network, heard at -74 dBm: the service in
+  96 to 160 ms and the key accepted in 117 to 182 ms, with single requests up to 8 s on that link.
+- After a sleep of 22 s and a wake on that WiFi: the network back after 4.5 s, the tunnel up after 5.0 s,
+  and the first check that passed answered 6.5 s after the wake, the console asking once a second.
+- Not checked: a phone's hotspot on a carrier's network.
 
 **2. Hermes conversation**
 The conversation speaks to Hermes while a Hermes address and key are kept; transcription and the spoken
