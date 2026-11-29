@@ -78,19 +78,19 @@ pub(super) fn response_create(
     body
 }
 
+pub(crate) fn content_parts(text: &str, photos: &[&[u8]]) -> String {
+    let mut parts = format!("{{\"type\":\"input_text\",\"text\":\"{}\"}}", escape(text));
+    for photo in photos {
+        parts.push_str(",{\"type\":\"input_image\",\"image_url\":\"data:image/jpeg;base64,");
+        base64_onto(photo, &mut parts);
+        let _ = write!(parts, "\",\"detail\":\"{DETAIL}\"}}");
+    }
+    parts
+}
+
 /// The item of a user message with the JPEG photos that go with it, each after its words.
 pub fn user_message(text: &str, photos: &[&[u8]]) -> String {
-    let mut item = format!(
-        "{{\"type\":\"message\",\"role\":\"user\",\"content\":[{{\"type\":\"input_text\",\"text\":\"{}\"}}",
-        escape(text)
-    );
-    for photo in photos {
-        item.push_str(",{\"type\":\"input_image\",\"image_url\":\"data:image/jpeg;base64,");
-        base64_onto(photo, &mut item);
-        let _ = write!(item, "\",\"detail\":\"{DETAIL}\"}}");
-    }
-    item.push_str("]}");
-    item
+    format!("{{\"type\":\"message\",\"role\":\"user\",\"content\":[{}]}}", content_parts(text, photos))
 }
 
 /// The item that answers a function call, by the call's id.
@@ -157,6 +157,15 @@ mod tests {
             ) && next.ends_with(",\"store\":false,\"previous_response_id\":\"resp_1\"}"),
             "a request after an answer carries only what is new to it, and names the answer: {next}"
         );
+    }
+
+    #[test]
+    fn content_parts_bytes() {
+        assert_eq!(
+            content_parts("Was ist das?", &[b"foo"]),
+            "{\"type\":\"input_text\",\"text\":\"Was ist das?\"},{\"type\":\"input_image\",\"image_url\":\"data:image/jpeg;base64,Zm9v\",\"detail\":\"high\"}"
+        );
+        assert_eq!(content_parts("hi", &[]), "{\"type\":\"input_text\",\"text\":\"hi\"}");
     }
 
     #[test]

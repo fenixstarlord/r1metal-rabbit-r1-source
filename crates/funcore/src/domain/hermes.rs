@@ -3,8 +3,10 @@
 use crate::base::json::{escape, items, number_at, text_at, unescape, value_at};
 use crate::base::time::Moment;
 use crate::codec::http::{CLOSE, GET, NOT_FOUND, OK, POST, Target, UNAUTHORIZED, USER_AGENT, write_request};
+use crate::domain::chat::message;
 use crate::domain::settings::Settings;
 use crate::openai::chat::answer::Event;
+use crate::openai::chat::request::content_parts;
 use crate::openai::key::to_bearer;
 use crate::openai::sse::EventStream;
 use alloc::collections::VecDeque;
@@ -99,11 +101,6 @@ fn to_profile_path(profile: Profile, suffix: &str) -> String {
 // True where the conversation's turn goes to Hermes, which needs an address and a kept key.
 pub fn speaks_hermes(settings: &Settings, has_key: bool) -> bool {
     settings.hermes_service.is_some() && has_key
-}
-
-/// The log line of a photo the Hermes turn left out.
-pub fn to_photo_left_out_line() -> String {
-    "hermes: the photo that came with the message was not sent; photos go with a message in phase 4".to_string()
 }
 
 /// The kept key's text: trimmed, as a line of its own.
@@ -616,29 +613,42 @@ enum TurnPhase {
     Done(TurnResult),
 }
 
-/// The course of one turn, made from the address, the profile, the key, the session kept or none, the message's text and the title a session it makes goes by.
+/// A message of a turn: its text, and the JPEG of the photo that came with it, or none.
+pub struct Message {
+    pub(crate) text: String,
+    photo: Option<Vec<u8>>,
+}
+
+impl Message {
+    /// A message of that text and the JPEG of the photo that came with it, or none.
+    pub fn new(text: String, photo: Option<Vec<u8>>) -> Message {
+        Message { text, photo }
+    }
+}
+
+/// The course of one turn, made from the address, the profile, the key, the session kept or none, the messages and the title a session it makes goes by.
 pub struct Turn {
     address: SocketAddrV4,
     profile: Profile,
     key: String,
     session: Option<Kept>,
-    message: String,
+    messages: Vec<Message>,
     title: String,
     phase: TurnPhase,
     retried: bool,
 }
 
 impl Turn {
-    /// A turn of the message through the session kept or none.
+    /// A turn of the messages through the session kept or none.
     pub fn new(
         address: SocketAddrV4,
         profile: Profile,
         key: String,
         session: Option<Kept>,
-        message: String,
+        messages: Vec<Message>,
         title: String,
     ) -> Turn {
-        Turn { address, profile, key, session, message, title, phase: TurnPhase::Start, retried: false }
+        Turn { address, profile, key, session, messages, title, phase: TurnPhase::Start, retried: false }
     }
 
     /// What the turn does next: a request, an id to keep, the stream to read, or what it came to.
@@ -749,8 +759,35 @@ impl Turn {
     fn send_request(&self) -> Option<Vec<u8>> {
         let id = self.session.as_ref()?.id.as_str();
         let path = to_profile_path(self.profile, &format!("{SESSION}/{id}{CHAT}"));
-        let body = format!("{{\"message\":\"{}\"}}", escape(&self.message));
+        let body = self.to_body();
         to_post(self.address, &path, &self.key, STREAM, body.as_bytes())
+    }
+
+    fn to_body(&self) -> String {
+        if self.messages.iter().all(|message| message.photo.is_none()) {
+            let mut text = String::new();
+            for (index, message) in self.messages.iter().enumerate() {
+                if index > 0 {
+                    text.push_str("\n\n");
+                }
+                text.push_str(&message.text);
+            }
+            return format!("{{\"message\":\"{}\"}}", escape(&text));
+        }
+        let mut parts = String::new();
+        for message in &self.messages {
+            if !parts.is_empty() {
+                parts.push(',');
+            }
+            match message.photo.as_deref() {
+                Some(photo) => {
+                    let text = message::to_shown_messages(&message.text).0;
+                    parts.push_str(&content_parts(&text, core::slice::from_ref(&photo)));
+                }
+                None => parts.push_str(&content_parts(&message.text, &[])),
+            }
+        }
+        format!("{{\"message\":[{parts}]}}")
     }
 
     fn finish(&mut self, result: TurnResult) -> TurnStep {
@@ -1288,15 +1325,23 @@ mod tests {
         Kept { id: id.to_string(), title: None }
     }
 
-    fn turn(session: Option<&str>, message: &str) -> Turn {
+    fn message(text: &str, photo: Option<&[u8]>) -> Message {
+        Message::new(text.to_string(), photo.map(<[u8]>::to_vec))
+    }
+
+    fn turn_of(session: Option<&str>, messages: Vec<Message>) -> Turn {
         Turn::new(
             ADDRESS,
             Profile::default(),
             "secret-key".to_string(),
             session.map(kept),
-            message.to_string(),
+            messages,
             "Rabbit R1".to_string(),
         )
+    }
+
+    fn turn(session: Option<&str>, text: &str) -> Turn {
+        turn_of(session, vec![message(text, None)])
     }
 
     fn turn_request(step: TurnStep) -> String {
@@ -1318,7 +1363,7 @@ mod tests {
             profile,
             "secret-key".to_string(),
             Some(kept("sess_1")),
-            "hi".into(),
+            vec![message("hi", None)],
             "Rabbit R1".into(),
         );
         assert!(
@@ -1331,8 +1376,14 @@ mod tests {
         let user_agent = format!("User-Agent: {USER_AGENT}\r\n");
         let profile = Profile::parse("laptop").unwrap();
         let title = "Rabbit R1, 28 Nov 19:40";
-        let mut turn =
-            Turn::new(ADDRESS, profile, "secret-key".to_string(), None, "hello".to_string(), title.to_string());
+        let mut turn = Turn::new(
+            ADDRESS,
+            profile,
+            "secret-key".to_string(),
+            None,
+            vec![message("hello", None)],
+            title.to_string(),
+        );
         let request = turn_request(turn.next_step());
         assert_eq!(
             request,
@@ -1369,6 +1420,47 @@ mod tests {
         assert_eq!(turn.next_step(), TurnStep::Listen);
         turn.take_end(Ending::Done);
         assert_eq!(turn.next_step(), TurnStep::Done(TurnResult::Completed));
+    }
+
+    #[test]
+    fn turn_without_photo_joins_messages() {
+        let mut turn = turn_of(Some("sess_1"), vec![message("one", None), message("two", None)]);
+        let request = turn_request(turn.next_step());
+        assert!(request.ends_with("{\"message\":\"one\\n\\ntwo\"}"), "{request}");
+    }
+
+    #[test]
+    fn turn_with_photo() {
+        let mut turn = turn_of(Some("sess_1"), vec![message("Was ist das?", Some(b"foo"))]);
+        let request = turn_request(turn.next_step());
+        assert!(
+            request.ends_with(
+                "{\"message\":[{\"type\":\"input_text\",\"text\":\"Was ist das? [With this message, a photo the user took with the device's camera.]\"},{\"type\":\"input_image\",\"image_url\":\"data:image/jpeg;base64,Zm9v\",\"detail\":\"high\"}]}"
+            ),
+            "{request}"
+        );
+    }
+
+    #[test]
+    fn turn_with_one_of_two_photos() {
+        let mut turn = turn_of(Some("sess_1"), vec![message("first", None), message("second", Some(b"f"))]);
+        let request = turn_request(turn.next_step());
+        assert!(
+            request.ends_with(
+                "{\"message\":[{\"type\":\"input_text\",\"text\":\"first\"},{\"type\":\"input_text\",\"text\":\"second [With this message, a photo the user took with the device's camera.]\"},{\"type\":\"input_image\",\"image_url\":\"data:image/jpeg;base64,Zg==\",\"detail\":\"high\"}]}"
+            ),
+            "{request}"
+        );
+    }
+
+    #[test]
+    fn photo_text_says_it_came_with_the_message() {
+        let mut turn = turn_of(Some("sess_1"), vec![message("Was ist das?", Some(b"f"))]);
+        let request = turn_request(turn.next_step());
+        assert!(
+            request.contains("Was ist das? [With this message, a photo the user took with the device's camera.]"),
+            "{request}"
+        );
     }
 
     #[test]
@@ -1526,6 +1618,5 @@ mod tests {
         assert!(speaks_hermes(&at_hermes, true));
         assert!(!speaks_hermes(&at_hermes, false), "no key, no Hermes");
         assert!(!speaks_hermes(&Settings::default(), true), "no address, no Hermes");
-        assert!(to_photo_left_out_line().starts_with("hermes: "));
     }
 }

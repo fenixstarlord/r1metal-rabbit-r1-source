@@ -15,7 +15,7 @@ use r1_funcore::domain::chat::thread::{RobotState, Shown, Thread};
 use r1_funcore::domain::chat::tools::{self, Asked, MemoryCall, UNKNOWN};
 use r1_funcore::domain::chat::transcript::{Entry, EntryKind};
 use r1_funcore::domain::chat::{InputKind, MET_LINE, ONBOARDING_ANSWER, message, recall};
-use r1_funcore::domain::hermes::{self, Profile, Stream, StreamEvent, Turn, TurnResult, TurnStep};
+use r1_funcore::domain::hermes::{self, Message, Profile, Stream, StreamEvent, Turn, TurnResult, TurnStep};
 use r1_funcore::domain::settings::{Settings, Tool};
 use r1_funcore::domain::signal::robot::Reply as Answered;
 use r1_funcore::domain::voice::{Phase, Query};
@@ -163,10 +163,14 @@ impl Shared<Robot> {
             let part = cut_reply.and_then(|round| self.board.lock().job.take_heard_part(round));
             let message = message::to_message(&stamp, part.as_deref(), &words);
             if at_hermes {
-                if photo.is_some() {
-                    log!("{}", hermes::to_photo_left_out_line());
-                }
-                messages.push(message);
+                let photo = match photo {
+                    Some(photo) => {
+                        self.write_entry(EntryKind::Shown, "");
+                        Some(photo.jpeg)
+                    }
+                    None => None,
+                };
+                messages.push(Message::new(message, photo));
                 continue;
             }
             let Some(photo) = photo else {
@@ -187,7 +191,7 @@ impl Shared<Robot> {
                 self.set_idle();
                 return;
             };
-            self.answer_hermes(address, settings.hermes_profile, messages.join("\n\n"), down);
+            self.answer_hermes(address, settings.hermes_profile, messages, down);
             return;
         }
         if items.is_empty() {
@@ -206,7 +210,7 @@ impl Shared<Robot> {
         self.answer(instructions, conversation, (place.as_ref(), &shown));
     }
 
-    fn answer_hermes(&self, address: SocketAddrV4, profile: Profile, message: String, down: &NetworkDown) {
+    fn answer_hermes(&self, address: SocketAddrV4, profile: Profile, messages: Vec<Message>, down: &NetworkDown) {
         let key = match self.job.hermes.key() {
             Ok(Some(key)) => key,
             Ok(None) => {
@@ -227,7 +231,7 @@ impl Shared<Robot> {
                 return;
             }
         };
-        let mut turn = Turn::new(address, profile, key, session, message, hermes::to_session_title(clock::local()));
+        let mut turn = Turn::new(address, profile, key, session, messages, hermes::to_session_title(clock::local()));
         self.board.lock().job.begin_answer();
         let has_voice = self.begin_voice();
         let mut reply = Reply::new(has_voice);
