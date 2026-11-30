@@ -181,15 +181,16 @@ to its first words was not logged then; phase 3 adds it to the turn's log line
 **3. Sessions**
 List, new, switch, current session kept across restarts and shown in the bar. Check: a session started on
 the R1 appears in Hermes, and switching changes what Hermes remembers.
-A click on a session loads it: its latest 200 messages show in the conversation itself, in their days and at their times, and what the owner says there is added to it (owner, 2026-11-29).
+A click on a session loads it: its latest 200 messages show in the conversation itself, in their days and at their times, and what the owner says there is added to it (owner, 2026-11-29). A session another surface made (the desktop app, the command line) refuses a turn with `permission_denied`: the R1 forks it, `POST /p/PROFILE/api/sessions/{id}/fork`, keeps the fork as the current session and sends the same message into it, so the owner's words are kept and not said twice (owner, 2026-11-29). A second refusal, or a refusal after a reply began, ends the turn as `NOT YOURS`.
 Passed on the R1 2026-11-28 over the Hermes site's WiFi, with three spoken turns. NEW, then a turn: the
 session `Rabbit R1, 28 Nov 20:46` appeared in `post-assistant`. A switch to the older `Rabbit R1`, a turn,
 and a switch back, a turn: Hermes's own message lists show each turn in the session picked, and none in the
 other. Hermes's memory outside a session (its tools) answers in every session alike, so what a session
 remembers is its own messages alone. The turns' log lines: the first words after 15.9 s with no tool,
 after 4.3 s with two (the end at 20.5 s), after 15.6 s with three; Hermes sends a reply's words late, so
-most of a turn's wait is the agent's. Not checked: continuing a session another surface started (`local`
-sessions are listed; "Test first" item 1 stays open).
+most of a turn's wait is the agent's. Not checked on the R1: a turn in a session another surface started,
+which Hermes refuses with `permission_denied` and the R1 forks (owner, 2026-11-29; "Test first" item 1 is
+answered).
 
 **4. Photos**
 A photo taken for the robot goes with the next message. A camera icon in the conversation's bar opens the
@@ -370,10 +371,11 @@ place service's city, as today.
 
 ## Test first: things that could change the plan
 
-1. **Session ownership.** Hermes refuses with 409 to bind a session another surface owns (CLI, messaging
-   apps). Find out whether sessions started in Conduit or the dashboard can be continued through the API
-   server. If not, the session list filters to its own, or the fork speaks the dashboard API (port 9119)
-   as Conduit does.
+1. **Session ownership.** Answered 2026-11-29: Hermes refuses a turn in a session another surface owns
+   (the desktop app, the command line) not with a 409 at bind but with `permission_denied` in the turn's
+   stream, before any reply. The owner's decision is that the R1 forks the session (`POST
+   /p/PROFILE/api/sessions/{id}/fork`), keeps the fork as the current session and sends the same message
+   into it, so the list keeps every session and no second API is spoken.
 2. **Build and flash time.** Release builds use full LTO in one codegen unit. If a loop is too slow, add a
    faster dev profile for iteration and keep release for what stays on the device. Measured on the Mac
    (24 cores, VM with all of them and 32 GiB), 2026-11-28: first setup and build 9 min 23 s from a fresh

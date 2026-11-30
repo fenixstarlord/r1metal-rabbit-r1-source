@@ -41,6 +41,7 @@ const NO_SESSION_WORDS: &str = "the service named no session";
 const NO_LIST_WORDS: &str = "the list did not read";
 const NO_MESSAGES_WORDS: &str = "the messages did not read";
 const NO_SUCH_SESSION_WORDS: &str = "NO SUCH SESSION";
+const PERMISSION_DENIED: &str = "permission_denied";
 const UNTITLED: &str = "Untitled";
 const LIST_MOST: usize = 30;
 const PREVIEW_WORDS: usize = 6;
@@ -375,6 +376,32 @@ fn to_create_request(address: SocketAddrV4, profile: Profile, key: &str, title: 
     to_post(address, &to_profile_path(profile, SESSION), key, JSON, body.as_bytes())
 }
 
+// The request that forks the session into one the API server owns.
+fn to_fork_request(address: SocketAddrV4, profile: Profile, session: &Kept, key: &str) -> Option<Vec<u8>> {
+    if !is_session_id(&session.id) {
+        return None;
+    }
+    let path = to_profile_path(profile, &format!("{SESSION}/{}/fork", session.id));
+    to_post(address, &path, key, JSON, b"{}")
+}
+
+// The fork a fork answer made, or why it made none.
+fn read_forked(status: u16, body: &[u8]) -> Result<Kept, String> {
+    match status {
+        CREATED => {
+            let id = session_id(body).ok_or_else(|| String::from(NO_SESSION_WORDS))?;
+            let title = core::str::from_utf8(body)
+                .ok()
+                .and_then(|text| text_at(text, &["session", "title"]).map(unescape))
+                .filter(|title| !title.trim().is_empty());
+            Ok(Kept { id, title })
+        }
+        UNAUTHORIZED => Err(String::from(KEY_REFUSED_WORDS)),
+        NOT_FOUND => Err(String::from(NO_SUCH_SESSION_WORDS)),
+        other => Err(format!("the service did not answer: status {other}")),
+    }
+}
+
 // The session a create answer made, or why it made none.
 fn read_created(status: u16, body: &[u8], title: &str) -> Result<Kept, String> {
     match status {
@@ -587,6 +614,7 @@ impl Machine {
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub enum TurnStep {
     CreateSession(Vec<u8>),
+    ForkSession(Vec<u8>),
     KeepSession(Kept),
     SendTurn(Vec<u8>),
     Listen,
@@ -599,6 +627,7 @@ pub enum TurnResult {
     Completed,
     KeyRefused,
     NotFound,
+    NotYours,
     Status(u16),
     Failed(String),
     Unreached(String),
@@ -616,6 +645,7 @@ impl TurnResult {
             TurnResult::Completed => "the turn was answered".to_string(),
             TurnResult::KeyRefused => "the key is refused".to_string(),
             TurnResult::NotFound => "the session is gone".to_string(),
+            TurnResult::NotYours => PERMISSION_DENIED.to_string(),
             TurnResult::Status(status) => format!("the service did not answer: status {status}"),
             TurnResult::Failed(words) => words.clone(),
             TurnResult::Unreached(reason) => reason.clone(),
@@ -705,6 +735,8 @@ impl Stream {
 enum TurnPhase {
     Start,
     Creating,
+    Fork,
+    Forking,
     Keep(Kept),
     Keeping,
     Send,
@@ -736,6 +768,9 @@ pub struct Turn {
     title: String,
     phase: TurnPhase,
     retried: bool,
+    is_forked: bool,
+    has_reply: bool,
+    fork_line: Option<String>,
 }
 
 impl Turn {
@@ -748,7 +783,29 @@ impl Turn {
         messages: Vec<Message>,
         title: String,
     ) -> Turn {
-        Turn { address, profile, key, session, messages, title, phase: TurnPhase::Start, retried: false }
+        Turn {
+            address,
+            profile,
+            key,
+            session,
+            messages,
+            title,
+            phase: TurnPhase::Start,
+            retried: false,
+            is_forked: false,
+            has_reply: false,
+            fork_line: None,
+        }
+    }
+
+    /// Notes that a reply has begun, so a refusal after it is the turn's failure.
+    pub fn note_reply(&mut self) {
+        self.has_reply = true;
+    }
+
+    /// The line the last fork left for the log, where it left one.
+    pub fn take_fork_line(&mut self) -> Option<String> {
+        self.fork_line.take()
     }
 
     /// What the turn does next: a request, an id to keep, the stream to read, or what it came to.
@@ -768,6 +825,13 @@ impl Turn {
                         None => return self.finish(TurnResult::Unreached(NO_REQUEST.to_string())),
                     }
                 }
+                TurnPhase::Fork => match self.fork_request() {
+                    Some(request) => {
+                        self.phase = TurnPhase::Forking;
+                        return TurnStep::ForkSession(request);
+                    }
+                    None => return self.finish(TurnResult::Unreached(NO_REQUEST.to_string())),
+                },
                 TurnPhase::Keep(session) => {
                     self.phase = TurnPhase::Keeping;
                     return TurnStep::KeepSession(session);
@@ -788,7 +852,7 @@ impl Turn {
                     self.phase = TurnPhase::Done(result.clone());
                     return TurnStep::Done(result);
                 }
-                waiting @ (TurnPhase::Creating | TurnPhase::Keeping | TurnPhase::Sending) => {
+                waiting @ (TurnPhase::Creating | TurnPhase::Forking | TurnPhase::Keeping | TurnPhase::Sending) => {
                     self.phase = waiting;
                     return TurnStep::Done(TurnResult::Failed(NOT_FOLLOWED.to_string()));
                 }
@@ -810,6 +874,37 @@ impl Turn {
                     },
                     UNAUTHORIZED => TurnPhase::Done(TurnResult::KeyRefused),
                     other => TurnPhase::Done(TurnResult::Status(other)),
+                };
+            }
+            TurnPhase::Forking => {
+                let source = self.session.as_ref().map(|session| session.id.clone()).unwrap_or_default();
+                self.phase = match status {
+                    CREATED => match read_forked(status, body) {
+                        Ok(fork) => {
+                            self.is_forked = true;
+                            self.fork_line =
+                                Some(format!("hermes: {source} is another surface's, forked into {}", fork.id));
+                            self.session = Some(fork.clone());
+                            TurnPhase::Keep(fork)
+                        }
+                        Err(words) => {
+                            self.fork_line = Some(format!("hermes: forking {source} failed: {words}"));
+                            TurnPhase::Done(TurnResult::Failed(words))
+                        }
+                    },
+                    UNAUTHORIZED => {
+                        self.fork_line = Some(format!("hermes: forking {source} failed: {KEY_REFUSED_WORDS}"));
+                        TurnPhase::Done(TurnResult::KeyRefused)
+                    }
+                    NOT_FOUND => {
+                        self.fork_line = Some(format!("hermes: forking {source} failed: {NO_SUCH_SESSION_WORDS}"));
+                        TurnPhase::Done(TurnResult::Failed(String::from(NO_SUCH_SESSION_WORDS)))
+                    }
+                    other => {
+                        let words = format!("the service did not answer: status {other}");
+                        self.fork_line = Some(format!("hermes: forking {source} failed: {words}"));
+                        TurnPhase::Done(TurnResult::Status(other))
+                    }
                 };
             }
             TurnPhase::Sending => {
@@ -841,19 +936,34 @@ impl Turn {
 
     /// Takes the end of the stream.
     pub fn take_end(&mut self, ending: Ending) {
-        self.phase = TurnPhase::Done(match ending {
-            Ending::Done => TurnResult::Completed,
-            Ending::Failed(words) => TurnResult::Failed(words),
-        });
+        self.phase = match ending {
+            Ending::Done => TurnPhase::Done(TurnResult::Completed),
+            Ending::Failed(words)
+                if words == PERMISSION_DENIED && !self.has_reply && !self.is_forked && self.session.is_some() =>
+            {
+                TurnPhase::Fork
+            }
+            Ending::Failed(words) if words == PERMISSION_DENIED => TurnPhase::Done(TurnResult::NotYours),
+            Ending::Failed(words) => TurnPhase::Done(TurnResult::Failed(words)),
+        };
     }
 
     /// Takes the words of the error that ended the request just sent.
     pub fn take_error(&mut self, words: String) {
+        if matches!(self.phase, TurnPhase::Forking)
+            && let Some(source) = self.session.as_ref()
+        {
+            self.fork_line = Some(format!("hermes: forking {} failed: {words}", source.id));
+        }
         self.phase = TurnPhase::Done(TurnResult::Unreached(words));
     }
 
     fn create_request(&self) -> Option<Vec<u8>> {
         to_create_request(self.address, self.profile, &self.key, &self.title)
+    }
+
+    fn fork_request(&self) -> Option<Vec<u8>> {
+        to_fork_request(self.address, self.profile, self.session.as_ref()?, &self.key)
     }
 
     fn send_request(&self) -> Option<Vec<u8>> {
@@ -1187,6 +1297,41 @@ mod tests {
         assert_eq!(read_created(500, b"", "Rabbit R1"), Err("the service did not answer: status 500".to_string()));
     }
 
+    #[test]
+    fn fork_request_bytes() {
+        let request = to_fork_request(ADDRESS, Profile::default(), &kept("sess_1"), "secret-key").unwrap();
+        let text = String::from_utf8(request).unwrap();
+        assert!(
+            text.starts_with("POST /p/post-assistant/api/sessions/sess_1/fork HTTP/1.1\r\n"),
+            "the session's fork under the profile"
+        );
+        assert!(text.contains("Authorization: Bearer secret-key\r\n"));
+        assert!(text.contains("Content-Type: application/json\r\n"), "the body is JSON");
+        assert!(text.ends_with("\r\n\r\n{}"), "an empty body forks the session, {text}");
+        assert!(
+            to_fork_request(ADDRESS, Profile::default(), &kept("a/b"), "secret-key").is_none(),
+            "no path out of an id"
+        );
+    }
+
+    #[test]
+    fn forked_session_read() {
+        assert_eq!(
+            read_forked(CREATED, br#"{"object":"hermes.session","session":{"id":"fork_1","title":"Rabbit R1 fork"}}"#),
+            Ok(Kept { id: "fork_1".to_string(), title: Some("Rabbit R1 fork".to_string()) })
+        );
+        assert_eq!(
+            read_forked(CREATED, br#"{"session":{"id":"fork_1"}}"#),
+            Ok(Kept { id: "fork_1".to_string(), title: None }),
+            "a fork without a title reads with none"
+        );
+        assert_eq!(read_forked(CREATED, b"{}"), Err(NO_SESSION_WORDS.to_string()));
+        assert_eq!(read_forked(CREATED, b"not json"), Err(NO_SESSION_WORDS.to_string()));
+        assert_eq!(read_forked(NOT_FOUND, b""), Err(NO_SUCH_SESSION_WORDS.to_string()));
+        assert_eq!(read_forked(UNAUTHORIZED, b""), Err(KEY_REFUSED_WORDS.to_string()));
+        assert_eq!(read_forked(500, b""), Err("the service did not answer: status 500".to_string()));
+    }
+
     fn sent(step: Step) -> String {
         match step {
             Step::Send(request) => String::from_utf8(request).unwrap(),
@@ -1490,7 +1635,9 @@ mod tests {
 
     fn turn_request(step: TurnStep) -> String {
         match step {
-            TurnStep::CreateSession(request) | TurnStep::SendTurn(request) => String::from_utf8(request).unwrap(),
+            TurnStep::CreateSession(request) | TurnStep::ForkSession(request) | TurnStep::SendTurn(request) => {
+                String::from_utf8(request).unwrap()
+            }
             other => panic!("a request was expected: {other:?}"),
         }
     }
@@ -1646,6 +1793,92 @@ mod tests {
         turn.next_step();
         turn.take_status(NOT_FOUND, b"");
         assert_eq!(turn.next_step(), TurnStep::Done(TurnResult::NotFound), "a second 404 fails");
+    }
+
+    #[test]
+    fn turn_forks_a_refused_session() {
+        let mut turn = turn(Some("other"), "hi");
+        assert!(matches!(turn.next_step(), TurnStep::SendTurn(_)));
+        turn.take_status(OK, b"");
+        assert_eq!(turn.next_step(), TurnStep::Listen);
+        turn.take_end(Ending::Failed(PERMISSION_DENIED.to_string()));
+        let request = turn_request(turn.next_step());
+        assert!(
+            request.starts_with("POST /p/post-assistant/api/sessions/other/fork HTTP/1.1\r\n"),
+            "the refused session is forked once"
+        );
+        turn.take_status(CREATED, br#"{"object":"hermes.session","session":{"id":"fork_1","title":"Other fork"}}"#);
+        assert_eq!(
+            turn.take_fork_line().as_deref(),
+            Some("hermes: other is another surface's, forked into fork_1"),
+            "the fork is told in the log"
+        );
+        assert_eq!(
+            turn.next_step(),
+            TurnStep::KeepSession(Kept { id: "fork_1".to_string(), title: Some("Other fork".to_string()) }),
+            "the fork is kept as the current session"
+        );
+        turn.take_kept(Ok(()));
+        let request = turn_request(turn.next_step());
+        assert!(
+            request.starts_with("POST /p/post-assistant/api/sessions/fork_1/chat/stream HTTP/1.1\r\n"),
+            "the same turn goes to the fork"
+        );
+        assert!(request.ends_with("{\"message\":\"hi\"}"), "the message is sent once, not lost");
+        turn.take_status(OK, b"");
+        assert_eq!(turn.next_step(), TurnStep::Listen);
+        turn.take_end(Ending::Done);
+        assert_eq!(turn.next_step(), TurnStep::Done(TurnResult::Completed));
+    }
+
+    #[test]
+    fn turn_refused_in_the_fork_is_not_yours() {
+        let mut turn = turn(Some("other"), "hi");
+        turn.next_step();
+        turn.take_status(OK, b"");
+        turn.next_step();
+        turn.take_end(Ending::Failed(PERMISSION_DENIED.to_string()));
+        turn.next_step();
+        turn.take_status(CREATED, br#"{"session":{"id":"fork_1","title":"Other fork"}}"#);
+        turn.next_step();
+        turn.take_kept(Ok(()));
+        turn.next_step();
+        turn.take_status(OK, b"");
+        turn.next_step();
+        turn.take_end(Ending::Failed(PERMISSION_DENIED.to_string()));
+        assert_eq!(turn.next_step(), TurnStep::Done(TurnResult::NotYours), "a second refusal is the end");
+    }
+
+    #[test]
+    fn turn_refused_after_a_reply_is_not_yours() {
+        let mut turn = turn(Some("other"), "hi");
+        turn.next_step();
+        turn.take_status(OK, b"");
+        turn.next_step();
+        turn.note_reply();
+        turn.take_end(Ending::Failed(PERMISSION_DENIED.to_string()));
+        assert_eq!(
+            turn.next_step(),
+            TurnStep::Done(TurnResult::NotYours),
+            "a refusal after a reply began is no reason to fork"
+        );
+    }
+
+    #[test]
+    fn turn_fork_failure_ends_the_turn() {
+        let mut turn = turn(Some("other"), "hi");
+        turn.next_step();
+        turn.take_status(OK, b"");
+        turn.next_step();
+        turn.take_end(Ending::Failed(PERMISSION_DENIED.to_string()));
+        turn.next_step();
+        turn.take_status(NOT_FOUND, b"");
+        assert_eq!(
+            turn.take_fork_line().as_deref(),
+            Some("hermes: forking other failed: NO SUCH SESSION"),
+            "the fork's failure is told in the log"
+        );
+        assert_eq!(turn.next_step(), TurnStep::Done(TurnResult::Failed(String::from(NO_SUCH_SESSION_WORDS))));
     }
 
     #[test]

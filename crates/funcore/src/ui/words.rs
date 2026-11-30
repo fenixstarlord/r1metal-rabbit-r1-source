@@ -38,6 +38,7 @@ pub(super) const fn cause_word(cause: Cause) -> &'static str {
         Cause::NoNetwork => "NO NETWORK",
         Cause::NoAnswer => "NO ANSWER",
         Cause::Refused => "REFUSED",
+        Cause::NotYours => "NOT YOURS",
         Cause::NotWritten => "NOT WRITTEN",
         Cause::SessionFailed => "FAILED",
         Cause::NoStorage => "NO STORAGE",
@@ -103,6 +104,11 @@ pub(super) const fn theme_summary(theme: Theme) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn another_surfaces_session_says_not_yours() {
+        assert_eq!(cause_word(Cause::NotYours), "NOT YOURS");
+    }
 
     #[test]
     fn speakr_faults_say_what_failed() {

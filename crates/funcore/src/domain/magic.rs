@@ -210,7 +210,12 @@ pub fn to_failure_line(photo: &str, fault: &Fault, timings: &Timings) -> String 
     let times = timings.to_log_text();
     match fault {
         Fault::Refused(reason) => format!("magic: {photo}: not redrawn and not asked for again, {reason}; {times}"),
-        Fault::NoKey | Fault::Limit | Fault::SpeakrToken | Fault::SpeakrRefused | Fault::SpeakrFull => {
+        Fault::NoKey
+        | Fault::Limit
+        | Fault::SpeakrToken
+        | Fault::SpeakrRefused
+        | Fault::SpeakrFull
+        | Fault::NotYours => {
             format!("magic: {photo}: {fault}")
         }
         Fault::NoTunnel | Fault::Offline(_) | Fault::Temporary(_) => {

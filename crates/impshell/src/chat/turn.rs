@@ -252,17 +252,22 @@ impl Shared<Robot> {
         let mut stream = Stream::default();
         let mut text = String::new();
         let result = loop {
+            if let Some(line) = turn.take_fork_line() {
+                log!("{line}");
+            }
             match turn.next_step() {
-                TurnStep::CreateSession(request) => match self.job.hermes.ask(address, &request, down) {
-                    Ok(mut answer) => {
-                        let status = answer.status();
-                        match answer.read_body() {
-                            Ok(body) => turn.take_status(status, &body),
-                            Err(e) => turn.take_error(e.to_string()),
+                TurnStep::CreateSession(request) | TurnStep::ForkSession(request) => {
+                    match self.job.hermes.ask(address, &request, down) {
+                        Ok(mut answer) => {
+                            let status = answer.status();
+                            match answer.read_body() {
+                                Ok(body) => turn.take_status(status, &body),
+                                Err(e) => turn.take_error(e.to_string()),
+                            }
                         }
+                        Err(e) => turn.take_error(e.to_string()),
                     }
-                    Err(e) => turn.take_error(e.to_string()),
-                },
+                }
                 TurnStep::KeepSession(session) => {
                     let result =
                         crate::hermes::keep_session(&self.job.hermes, profile, &session).map_err(|e| e.to_string());
@@ -302,6 +307,7 @@ impl Shared<Robot> {
                 }
                 self.set_phase(Phase::Idle);
             }
+            TurnResult::NotYours => self.fail(&Fault::NotYours),
             result => {
                 self.fail(&Fault::Temporary(result.to_log_line()));
             }
@@ -331,6 +337,7 @@ impl Shared<Robot> {
                         match event {
                             StreamEvent::Reply(event) => {
                                 if let Event::Text(delta) = &event {
+                                    turn.note_reply();
                                     text.push_str(delta);
                                 }
                                 match reply.take_event(event) {

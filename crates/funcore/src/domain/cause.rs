@@ -15,6 +15,7 @@ pub enum Cause {
     NoNetwork,
     NoAnswer,
     Refused,
+    NotYours,
     NotWritten,
     SessionFailed,
     NoStorage,
@@ -43,6 +44,7 @@ impl Cause {
             Fault::NoTunnel => Cause::NoTunnel,
             Fault::Offline(_) => Cause::NoNetwork,
             Fault::Refused(_) => Cause::Refused,
+            Fault::NotYours => Cause::NotYours,
             Fault::Temporary(_) => temporary,
         }
     }
@@ -81,6 +83,7 @@ mod tests {
             (Fault::NoTunnel, Cause::NoTunnel),
             (Fault::Offline(String::new()), Cause::NoNetwork),
             (Fault::Refused(String::new()), Cause::Refused),
+            (Fault::NotYours, Cause::NotYours),
             (Fault::Temporary(String::new()), Cause::NotPlayed),
         ];
         for (fault, cause) in table {

@@ -23,6 +23,8 @@ pub enum Fault {
     Offline(String),
     // Asking again would come to the same.
     Refused(String),
+    // The session belongs to a surface other than the service's own API.
+    NotYours,
     // Asking again may work.
     Temporary(String),
 }
@@ -44,6 +46,7 @@ impl fmt::Display for Fault {
             Fault::NoTunnel => formatter.write_str("the tunnel is not up"),
             Fault::Offline(reason) => write!(formatter, "not in a network: {reason}"),
             Fault::Refused(reason) => write!(formatter, "refused: {reason}"),
+            Fault::NotYours => formatter.write_str("the session is another surface's"),
             Fault::Temporary(reason) => formatter.write_str(reason),
         }
     }
@@ -82,6 +85,7 @@ impl Fault {
                 | Fault::SpeakrRefused
                 | Fault::SpeakrFull
                 | Fault::Refused(_)
+                | Fault::NotYours
         )
     }
 }
@@ -111,6 +115,7 @@ mod tests {
             (Fault::NoTunnel, (true, false), "the tunnel is not up"),
             (Fault::Offline("asleep".into()), (true, false), "not in a network: asleep"),
             (Fault::Refused("no".into()), (false, true), "refused: no"),
+            (Fault::NotYours, (false, true), "the session is another surface's"),
             (Fault::Temporary("gone".into()), (false, false), "gone"),
         ];
         for (fault, (is_stalling, is_permanent), line) in table {
