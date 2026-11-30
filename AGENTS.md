@@ -23,6 +23,36 @@ check is. One branch per phase; the owner merges.
 - Keep PLAN.md true. When a fact in it turns out wrong, fix it in the same commit.
 - Don't reopen PLAN.md's decisions. If the code or the device contradicts one, stop and say so.
 
+## Adding an app
+
+Every app touches the same places. The [recipe](docs/architecture.md#a-new-app) says what each home owns,
+and [the example app](docs/app/example-app.md) builds the smallest one, `COUNTER`, step by step. Check each
+against the code; the list below is the order a builder goes in.
+
+- [ ] The words the screen and the log share in `domain::scene`, never in the ui (S4).
+- [ ] Its leaf's action: a `Destination` variant, `parse_destination`, `USE_DEVICE`'s action enum and
+      `Use::to_word`; the uses file keeps the word.
+- [ ] Its `Screen` variant and `Scene` words; a file in `ui/screen/` with the screen's state, its `open_*`,
+      its click and wheel arms and its view; its state a field of the `Ui`; the arms in `shows.rs` and
+      `input.rs`.
+- [ ] Its drawing in `ui/view/` with the elements and the theme's roles (S6), and its robot's mood in
+      `ui/view/seat.rs` where it is not the usual one.
+- [ ] Its node in `TREE` (`ui/screen/tree.rs`), with `Presence` where it is not always shown, and its arms
+      in `open_destination` and `write_node_word`; `Screen::parent` says where back goes.
+- [ ] Its kept file: the directory and name as `pub const`s in the funcore module that owns the format,
+      `to_*` and `parse` beside them (F3), the path in `fixtures::file_paths_stable`, the row in
+      [Storage](docs/firmware/storage.md#layout), and a round-trip test.
+- [ ] Its funcore state in one module (S5): one `State` on a `Board`, one `Report`, `is_off`, and a test
+      for every decision and format (N3).
+- [ ] Its part in `impshell`: its thread and handle, `mod` in `main.rs`, a name in `sources!`, a `Parts`
+      field, its `is_off()` in `Parts::is_quiet`, and one line each in `start.rs`, `serve.rs` and
+      `steer.rs`; its layer in `crates/impshell/tests/boundaries.rs`.
+- [ ] Its rows in [Interface](docs/app/interface.md) (the screen tree, the subtitles and the uses), in
+      [Storage](docs/firmware/storage.md#layout), in [Overview](docs/overview.md#pages), and in the shot's
+      `SCREENS` (`crates/funcore/examples/shot/main.rs`) for the renders.
+- [ ] The narrow tests, the shot's renders and `scripts/gates.sh`; the screen itself is judged on the
+      device, never by a host test.
+
 ## The gates
 
 `scripts/gates.sh` runs the six gates the README lists (tests, ignored tests, clippy twice, fmt,

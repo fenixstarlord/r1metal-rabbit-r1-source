@@ -195,6 +195,93 @@ A kept file is a directory and a name: the name a `pub const` of the funcore mod
 
 A type's test builders live in a `#[cfg(test)]` module of its own file (`tests`, `fake`, `support` or `samples`), and other tests import them. Each funcore crypto trait but `crypto::Primitives` has a fake beside it, which stands in for `Primitives` too where its trait is built on it: `Sums` for `wpa::Crypto`, `Standin` for `signal::Crypto`, `wireguard::tests::Toy` for `wireguard::Crypto` and `crypto::X25519` and for `net::rtp::Crypto`, a stream of hashes in place of AES-GCM, `net::stun::tests::Exact` for `net::stun::Crypto`, the standards' hashes over random bytes of a seed, and SAE's two `Toy`s, a toy group for `sae::Curve` and a toy curve for `sae::point::Field`; a call's machine is tested under `Standin` given STUN's exact hashes and SRTP's toy, so that it is a whole `domain::calls::Library`. Beside `Standin` stands `Exact`, whose SHA-512, SHA-256, SHA-1, HMAC-SHA256, HKDF-SHA256 and AES-256 in CTR mode are the standards' own, so that libsignal's own vectors hold for zkgroup's arithmetic, the chains' keys and the access keys, and a signature another key made is refused; beside the toy for SRTP stands `net::rtp::tests::Exact`, whose AES and AES-GCM are the standards' own, for RFC 7714's and RFC 3711's vectors. The standards' own primitives these reckon by are one module of the tests, `crypto::exact`, held to the standards' vectors.
 
+## Recipes
+
+A recipe is the ordered list of places a new piece of a kind touches, each naming the home above. Read the
+home's bullet and the code it names; the [example app](app/example-app.md) is a new app built step by step.
+
+### A new app
+
+1. Its words in `domain::scene`, which the screen and the log share (S4).
+2. Its leaf's action: a `Destination` variant, its line in `parse_destination` and in `USE_DEVICE`'s
+   action enum, and its word in `Use::to_word`; the uses file keeps it.
+3. Its screen: a `Screen` variant, its `Scene` words, a file in `ui/screen/`, its state on the `Ui`, and
+   its arms in `shows.rs` and `input.rs`.
+4. Its view in `ui/view/`, drawing with the elements and the theme's roles (S6), and its robot's mood in
+   `ui/view/seat.rs` where it is not the usual one.
+5. Its node in `TREE` (`ui/screen/tree.rs`), with its arm in `open_destination` and `write_node_word`.
+6. Its kept file under [Kept files](#kept-files): the format's module, the path in `fixtures.rs`, the row
+   in [Storage](firmware/storage.md#layout).
+7. Its part under [a new part](#a-new-part), with its state, report and log lines in funcore (F1 to F5).
+8. Its rows in [Interface](app/interface.md): the screen tree, the subtitles and the uses.
+9. The shot's `SCREENS` row in `crates/funcore/examples/shot/main.rs`, for the renders; the page in
+   [Overview](overview.md#pages).
+
+### A new part
+
+1. A funcore module owning its state, its decisions and its report (S5): one `State` the thread and the
+   main loop share on a `Board`, `order` and `next_order` or the `handoff::Request` its screen uses, one
+   `Report` with its plain fields, and `is_off`.
+2. Its name in `sources!` and one field of `Parts` (`app/mod.rs`), with its `is_off()` in `Parts::is_quiet`
+   where it can keep the device from suspending.
+3. One line each in `start.rs` (its `Board`, thread and handle, and its `Storage::within`), `serve.rs` (what
+   its `Report` does) and `steer.rs` (what the main loop asks of it, and its `wants`).
+4. Its module's layer in `crates/impshell/tests/boundaries.rs` and in [Overview](overview.md)'s impshell
+   table.
+5. A screen that shows its state takes it through a `Ui` setter named for the part, which says whether the
+   picture changed and is `#[must_use]`; the loop gives that to `Cycle::note_change`.
+
+### A new screen in the tree
+
+1. A `Destination` variant for a leaf, and its word in `Use::to_word` (see [a new app](#a-new-app)).
+2. A `Screen` variant and its `Scene` words, or an existing `Scene` where it shows none.
+3. A file in `ui/screen/` with the screen's state, its `open_*`, its click and wheel arms, and its view;
+   the state is a field of the `Ui`; the arms in `shows.rs` say the scene and the view, those in
+   `input.rs` say what a click and the wheel do.
+4. Its drawing in `ui/view/`, or by an existing element and layout; a list screen reuses `ui/view/lines.rs`
+   with a new `List` key, `grid_of`, `item_of` and the list's own lines ([the interface](#the-interface)).
+5. Its node in `TREE` (or `SUGGESTED`), with `Presence` where it is not always shown, and its arms in
+   `open_destination` and `write_node_word`; `Screen::parent` says where back goes.
+6. Its row in `crates/funcore/examples/shot/main.rs`'s `SCREENS`, and in
+   [Interface](app/interface.md)'s tables.
+
+### A new kept file
+
+1. The directory and the name as `pub const`s in the funcore module that owns the format, or in `storage`
+   where files of several modules lie in one directory; the format's `to_*` and `parse` beside them (F3).
+2. The part's `Storage::within(&[DIRECTORY])` in `app/start.rs`, so it reaches that directory and no
+   other; writing is `put` or `append`, reading `text` or `read`.
+3. A round-trip test in the format's module, and the row in `fixtures::file_paths_stable` that holds the
+   path to what an earlier device kept.
+4. The row in [Storage](firmware/storage.md#layout); a file under `.r1metal` is under the safe and made by
+   its first `put` or listed in `partition::PRIVATE_DIRECTORIES` where a start makes it early.
+
+### A new user of the network
+
+1. A `Hold` around the requests in flight alone, from `Online::hold` or `Online::keep`; the thread that
+   waits beside a hold runs under `Hold::share` ([Holding the network](#the-network-power-and-money)).
+2. The `Account` where its service needs the key, and `Account::paying` and `check_limit` where the work is
+   paid for anew; the model's use is a `Task` and the recording's a `transcript::Subject`.
+3. What a failure came to as an `openai::fault::Fault`, handed on unchanged; the subject makes its
+   `Cause` and decides waiting and asking again. No retry loop, timer or hold of its own.
+4. A plain request to a service behind one of the device's own tunnels through `domain::service` and
+   `service::Handle`, never a socket of its own; a WebSocket through `websocket::Socket::reach`.
+5. The page and the rows in [Network](firmware/network.md) and [OpenAI](app/openai.md), and the model's
+   line in `Terms` and `settings.rs` where a model is its own.
+
+### A new console verb
+
+1. A `Command` variant in `domain::console::command`, with its arm in `parse`, its line in `encode`, its
+   `refusal` where it needs a capability, its `ends_link` where it drops the link, and its `Debug` where
+   it carries a secret.
+2. Its name in `VERBS`, or in `SHELL_VERBS` for a debug-shell verb, and its answer's shape in
+   `wire::Reply`.
+3. An answer at once, a field of `app::console::Requests` that `app/steer.rs` hands to the part already
+   doing that work, or, for a shell verb, its arm in `app/shell.rs` and the gate where it reads a private
+   file. `Command::needs_thread` says whether another thread answers, so the console waits for it.
+4. Its row in [Console](firmware/console.md#verbs); `r1 sh --help` and the flasher's parser read the same
+   `Command`, so neither has a list of its own.
+
 ## The shape of the code
 
 - A getter reaches past its module (`pub`, `pub(crate)` or `pub(super)`, as far as its callers lie), which leaves its field read-only outside it, or is a trait's method; inside a crate any other plain read is of the field itself.

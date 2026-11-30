@@ -25,8 +25,8 @@ WireGuard tunnels the same day (owner, 2026-11-28).
 | Speech | OpenAI direct from the R1 for transcription and the spoken reply, as upstream does. This traffic does not use the tunnels. Speech stays on a hosted service: the Mac has not the computing power to run it (owner, 2026-11-28). Another hosted speech service may replace OpenAI later (phase 8). |
 | Apps | Native firmware only, a hard requirement. Every app is Rust in `funcore` + `impshell`. There will be few. |
 | Keep | Voice conversation (re-pointed at Hermes), session list, settings, WiFi, mobile data, all six themes, the camera driver (photos sent to Hermes), the notes recorder (uploads to Speakr), upstream's WireGuard (it carries the tunnels). |
-| Remove | Last, in phase 10, once every other phase has passed its check; until then every built-in app stays and works (owner, 2026-11-28): Signal, calls, news, browser, bell, translator, pixel cam, Pokédex, rolls and video, the robot's memory and tools, lending the SIM to a computer, and with it the router and its address translation. |
-| Later | Proactive alerts from Hermes. An offline maps app (map tiles on the data partition, drawn by the R1), after phase 9 shows whether the R1 can know where it is. Not in this plan. |
+| Remove | In phase 12, once every phase before it has passed its check; until then every built-in app stays and works (owner, 2026-11-28): news, browser, translator, Pokédex, the robot's memory and tools, with upstream's OpenAI turn and the OpenAI scribe. Kept (owner, 2026-11-29): the bell, Signal and its calls, the pixel cam, the cameras with the photo and video rolls, and lending the SIM to a computer with the router and its address translation. |
+| Later | Proactive alerts from Hermes. An offline maps app (map tiles on the data partition, drawn by the R1), after phase 13 shows whether the R1 can know where it is. Not in this plan. The bell's reminders pulled from Hermes, which syncs them with the owner's Apple Reminders (owner, 2026-11-29). |
 | Machines | One Mac is the dev machine (the R1 on its USB cable) and the Hermes machine, on the Hermes site's network. Speakr runs on a machine on another network, the Speakr site. Each site's gateway is a UniFi router with WireGuard built in. |
 
 ## Target shape
@@ -70,20 +70,21 @@ R1 (fork)
   replay window, one peer's sessions and timers as the whitepaper sets them, and `Config::parse` of the
   text `wg-quick` takes. X25519 and the ciphers over AWS-LC in `impshell/src/crypto/wireguard.rs`. The
   peer's name is looked up again when it stops answering. Today only the router uses it.
-- **Recipes** in `docs/architecture.md`: a new part, a new screen in the tree, a new voice job, a new kept
-  file, a new user of the network. Follow them; do not build a second home for a concept.
+- **Homes** in `docs/architecture.md` ("One home for each concept"): where a part, a screen in the tree,
+  a voice job, a kept file and a user of the network belong. Follow them; do not build a second home for a
+  concept. Step-by-step recipes are phase 7's.
 
 ## What has to change
 
 | Area | Today | Change |
 |---|---|---|
-| Tunnels | Upstream's WireGuard serves the router alone: one config, kept in `.r1metal/router/tunnel`, carrying a computer's packets on the cable, never the R1's own. `Config::parse` refuses a config without `AllowedIPs = 0.0.0.0/0` or without an IPv4 `DNS`. The radio is powered only while a thread holds the network (`Online::hold`). | A new part that owns the device's own tunnels, one per kept config (`hermes`, `speakr`): the TUN device, the route for the service's address, the WireGuard peer between them, the network held while up; up and down as funcore decides (Hermes: while awake; Speakr: for an upload); reports up, down and why. It uses `net::wireguard` and `crypto/wireguard.rs` as they are, with no second WireGuard. `Config::parse` stops holding every config to the router's rules: the router keeps its checks until phase 10 removes it, and a tunnel of the device's own takes a config whose `AllowedIPs` name only the far network and that has no `DNS`. |
+| Tunnels | Upstream's WireGuard serves the router alone: one config, kept in `.r1metal/router/tunnel`, carrying a computer's packets on the cable, never the R1's own. `Config::parse` refuses a config without `AllowedIPs = 0.0.0.0/0` or without an IPv4 `DNS`. The radio is powered only while a thread holds the network (`Online::hold`). | A new part that owns the device's own tunnels, one per kept config (`hermes`, `speakr`): the TUN device, the route for the service's address, the WireGuard peer between them, the network held while up; up and down as funcore decides (Hermes: while awake; Speakr: for an upload); reports up, down and why. It uses `net::wireguard` and `crypto/wireguard.rs` as they are, with no second WireGuard. `Config::parse` stops holding every config to the router's rules: the router keeps its checks, and a tunnel of the device's own takes a config whose `AllowedIPs` name only the far network and that has no `DNS`. |
 | Dialling | `impshell/src/net/dial.rs` connects directly; `codec::http` refuses `http` and `ws`; every connection gets TLS (`tls::Stream`). | Plain HTTP only for a connection to a service's kept address while its tunnel is up. Nothing else loses TLS. |
-| Conversation | `impshell/src/chat/turn.rs` + `funcore/src/openai/chat/` speak OpenAI's Responses WebSocket, with instructions, memory, tools and compaction. | A Hermes turn: `POST /api/sessions/{id}/chat/stream`, body `{"message": ...}`, bearer key, SSE (`assistant.delta`, `tool.started`, `tool.completed`, `tool.failed`, then `run.completed` / `run.failed` / `run.cancelled`; skip lines starting with `:`). `funcore/src/openai/sse.rs` already parses SSE. Hermes owns instructions, memory, recollection and tools. Upstream's OpenAI turn stays in the code with its own, and is what the conversation uses while no Hermes address and key are kept, until phase 10 removes it. |
+| Conversation | `impshell/src/chat/turn.rs` + `funcore/src/openai/chat/` speak OpenAI's Responses WebSocket, with instructions, memory, tools and compaction. | A Hermes turn: `POST /api/sessions/{id}/chat/stream`, body `{"message": ...}`, bearer key, SSE (`assistant.delta`, `tool.started`, `tool.completed`, `tool.failed`, then `run.completed` / `run.failed` / `run.cancelled`; skip lines starting with `:`). `funcore/src/openai/sse.rs` already parses SSE. Hermes owns instructions, memory, recollection and tools. Upstream's OpenAI turn stays in the code with its own, and is what the conversation uses while no Hermes address and key are kept, until phase 12 removes it. |
 | Speech | `openai::transcript::transcribe` (`gpt-transcribe`) and the reader (`gpt-realtime-2.1-mini`, passages from `domain::chat::passage`). | Kept as is. Keep the boundary narrow so speech can move to another service later. |
 | Sessions | One endless conversation. | New screen: `GET /api/sessions?limit=&offset=`, `POST /api/sessions`, pick one, keep the current id as a kept file. Wheel scrolls, button picks, a line for NEW. |
 | Photos | `Beckon::Look` makes a 1024x1024 `camera::Shot` that waits for the next message (`Chore::Show`, `Turns::take_photo`). | Same flow, sent to Hermes as an inline image. Hermes accepts inline images only, no file uploads. Verify the session chat body takes image content; if not, use `/v1/responses` with `X-Hermes-Session-Id`. |
-| Notes | `impshell/src/memos/` records AAC at 64 kbit/s; the scribe (`memos/scribe.rs`) transcribes and summarizes through OpenAI. | While a Speakr address and token are kept, the scribe uploads instead, through the Speakr tunnel (upstream's OpenAI scribe stays for a device without them, until phase 10): `POST /api/v1/recordings/upload`, multipart field `file` (+ `title`, `idempotency_key`), `Authorization: Bearer`. Status: `GET /api/v1/recordings/{id}/status`. Keep the backlog and retry rules. |
+| Notes | `impshell/src/memos/` records AAC at 64 kbit/s; the scribe (`memos/scribe.rs`) transcribes and summarizes through OpenAI. | While a Speakr address and token are kept, the scribe uploads instead, through the Speakr tunnel (upstream's OpenAI scribe stays for the translator, until phase 12; notes no longer use it, owner, 2026-11-29): `POST /api/v1/recordings/upload`, multipart field `file` (+ `title`, `idempotency_key`), `Authorization: Bearer`. Status: `GET /api/v1/recordings/{id}/status`. Keep the backlog and retry rules. |
 | Secrets | OpenAI key via `r1 flash` / `r1 key`; the router's tunnel config via console `tunnel BASE64` or QR. | The two tunnel configs (UniFi's export, as text or QR) by name, the Hermes address + key and the Speakr address + token the same way: console verbs and kept files in the safe. |
 | Start-up | The safe's passphrase is typed on the device at every start. | Blocks an unattended flash loop. Add a console verb, in debug-shell builds only, that hands the passphrase to the safe's window. |
 
@@ -166,7 +167,7 @@ Phase 1 passed its check on 2026-11-28, but for LTE and the IPv6-only APN, which
 **2. Hermes conversation**
 The conversation speaks to Hermes while a Hermes address and key are kept; transcription and the spoken
 reply stay as they are. Upstream's OpenAI turn is not deleted: it is what the conversation uses without
-them, until phase 10. The R1 speaks to the Hermes profile `post-assistant` (owner, 2026-11-28): one gateway
+them, until phase 12. The R1 speaks to the Hermes profile `post-assistant` (owner, 2026-11-28): one gateway
 serves every profile, each under `/p/PROFILE` with a key of its own, and the R1 makes a session of its own
 there on its first turn and keeps its id. Check:
 `r1 sh chat hello` and a held-button turn both show and speak Hermes's reply.
@@ -247,19 +248,65 @@ tunnel, which went down 5.1 s after the answer (the linger). Not checked: a note
 owner's choice: live use will tell), a note recorded offline uploading later, how Speakr transcribes a note
 at 24 kbit/s, and by hand a summary opening at once, read aloud, and deleted from its icon.
 
-**6.** Moved: Strip is phase 10, the last (owner, 2026-11-28).
+**6.** Moved: Strip is the last phase (owner, 2026-11-28), now phase 12, with only Location after it (owner, 2026-11-29).
 
 **7. App recipe**
 A worked example app (smallest possible: one screen, one part, one kept file) and an `AGENTS.md` section
-that lists every place a new app touches, taken from `docs/architecture.md`.
+that lists every place a new app touches, taken from `docs/architecture.md`. The example is not on the
+device (owner, 2026-11-29): it is built once in the working tree to prove it, its code goes step by step
+into a docs page, and it is taken out again, so the firmware does not change. `docs/architecture.md` names
+each concept's home but holds no step-by-step recipes; this phase writes them. Check, with no device: the
+worked example, applied as its page says to a clean checkout, builds and passes the gates.
 
-**8. Other speech service (optional)**
+**8. Other speech service (optional, deferred by the owner, 2026-11-29)**
 No speech runs on the Mac. If the owner wants one, behind a setting, send transcription and the spoken
 reply to another hosted speech service instead of OpenAI, direct from the R1 like OpenAI's. Measure
 release-to-first-word and release-to-first-sound against OpenAI on the same phrases, on LTE. Keep
 whichever the owner prefers; the other stays selectable.
 
-**9. Location (owner, 2026-11-28)**
+**9. SMS (owner, 2026-11-29)**
+Texts through the R1's SIM. An `SMS` app lists the texts that came, newest first, reads one aloud on a
+touch on the robot, and sends a reply said by voice. Hermes is told of the texts that come and sends a
+text when asked in the conversation. Do it in this order, and stop at the first step that fails:
+1. Spike, no firmware design yet: from a throwaway build, with a SIM, read and send a text through the
+   modem's AT port (`docs/hardware/modem.md`: `AT+CMGF`, `AT+CMGL`, `AT+CMGS`, `AT+CNMI`), and see how a
+   text that comes is told (an unsolicited `+CMTI`, or a poll) and whether it wakes the R1 from sleep.
+2. Find out how Hermes's API lets a client give it a tool the client runs (a text sent by the R1), or
+   else how Hermes asks the R1 to send one; and how texts that came reach Hermes (in the next message's
+   head, as the place does, or a message of their own).
+3. The part that owns texts, every decision in `funcore`; the app; then Hermes.
+Check: a text that comes shows in the app and is read aloud; a reply by voice reaches the phone that sent
+it; asked in the conversation, Hermes tells what came and sends a text that arrives.
+
+**10. Agenda (owner, 2026-11-29)**
+Each morning a job in Hermes writes the day's agenda; the R1 fetches the newest and shows it on a swipe to
+the left from the main screen, not as an app. The job is set up in Hermes by the owner's other agent; the
+R1 changes nothing in Hermes. Do it in this order, and stop at the first step that fails:
+1. Find out where a Hermes scheduled job's output can be read through the API server the R1 already uses
+   (the `post-assistant` profile's sessions hold its cron runs), and agree with the owner the job's prompt,
+   its time and how the R1 tells its newest agenda.
+2. The fetch, through the Hermes tunnel, at waking and when the swipe opens it, kept on the data partition
+   so the last one shows offline.
+3. The swipe from the main screen in every theme, and the page, as the reader draws Markdown.
+Check: the morning's agenda shows on a swipe left, also offline once fetched, and a newer one replaces it.
+
+**11. Stopwatch (owner, 2026-11-29)**
+A stopwatch on the R1, beside the bell's timers: start, stop, lap and reset, its time kept running while
+the screen is dark or the R1 sleeps. Where it stands in the tree and how the button and the wheel drive it
+are settled with the owner when the phase starts. Check: a stopwatch started, left through a sleep, reads
+the right time against a phone's.
+
+**12. Strip**
+Once phases 1 to 11 have passed their checks (phase 8 is deferred); nothing is hidden or deleted
+before. Only Location comes after it (owner, 2026-11-29). First hide: take the removed features out of `TREE` (`ui/screen/tree.rs`), the way the
+`extras` feature hides the Pokédex, and stop starting their parts. Then delete module by module, gates
+green after each: the apps on the Remove list, upstream's OpenAI turn with its instructions, memory and
+tools, and the OpenAI scribe (the translator was its last user); `net::wireguard` and the router stay.
+Check: the loop passes after each deletion, and what is kept (the Hermes conversation, sessions, photos,
+notes to Speakr, the bell, the stopwatch, Signal and its calls, the cameras and rolls with the pixel cam, lending the SIM, SMS, the
+agenda, settings, WiFi, mobile data, the themes) still works on the R1.
+
+**13. Location (owner, 2026-11-28; after Strip, owner, 2026-11-29)**
 The R1's position goes to Hermes, so that Hermes can give directions or send a map. Do it in this order,
 and stop at the first step that fails:
 1. Spike, no firmware design yet: in a throwaway build, turn Rabbit's GPS options back on
@@ -277,7 +324,7 @@ and stop at the first step that fails:
 
 The GPS is written to be offered back to r1metal (owner, 2026-11-28):
 - Steps 1 and 2 are built in the fork, in commits of their own with nothing of Hermes in them.
-- Once phase 9 has passed its check, a fresh clone of upstream at its latest release takes those commits,
+- Once phase 13 has passed its check, a fresh clone of upstream at its latest release takes those commits,
   ported to upstream's tree as it stands (the features this fork strips are still there), with upstream's
   gates green and a device check on upstream's firmware, and goes to upstream as a pull request. Upstream
   has had none so far and lands each release as one commit; the owner approves the pull request before it
@@ -294,16 +341,6 @@ Check: a fix outdoors on LTE, with the time to first fix recorded; Hermes answer
 the R1's position; a map Hermes sends shows on the screen.
 Fallback if the spike fails: the modem's cell ID against an offline cell database (OpenCelliD), or the
 place service's city, as today.
-
-**10. Strip**
-Last, once phases 1 to 9 have passed their checks (phase 8 if the owner wants it); nothing is hidden or
-deleted before. First hide: take the removed features out of `TREE` (`ui/screen/tree.rs`), the way the
-`extras` feature hides the Pokédex, and stop starting their parts. Then delete module by module, gates
-green after each: the apps on the Remove list, upstream's OpenAI turn with its instructions, memory and
-tools, the OpenAI scribe, and the router with its address translation and its checks on a tunnel's
-config; `net::wireguard` stays. Check: the loop passes after each deletion, and what is kept (the Hermes
-conversation, sessions, photos, notes to Speakr, settings, WiFi, mobile data, the themes) still works on
-the R1.
 
 ## Test first: things that could change the plan
 
@@ -334,7 +371,7 @@ the R1.
      tunnel came up there and carried the fetch, so no rule to go direct is needed on that site.
    - IPv6-only APNs: upstream reaches IPv4 through the network's NAT64 itself, and its router's tunnel
      already crosses it. Check that the device's own tunnels do too.
-   - The new TUN devices must not take `tun0` while the router still uses it (until phase 10).
+   - The new TUN devices must not take `tun0`, which the router uses.
    - Connect time after each wake: one handshake, expected well under a second on LTE.
    - `crates/impshell/tests/boundaries.rs`: the new part must pass the layer rules, with every decision
      about a tunnel (when to bring it up, take it down, retry) in `funcore`.

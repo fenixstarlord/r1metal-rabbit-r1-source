@@ -50,6 +50,7 @@ Every page follows two rules:
 | [Audio](app/audio.md) | notes, the scribe, documents, the translator, read aloud |
 | [Signal](app/signal.md) | the R1 as a linked device of the owner's Signal account: linking, the service, pre-keys, receiving, sending, sealed sender, the storage service, the list, groups and sender keys, auto mode, power, files, the unlink, proof |
 | [Calls](app/calls.md) | Signal's audio and video calls, one-to-one and in groups: the parts, a one-to-one call's course, the way, media, pictures, group calls, power, the log, files, what is not there, proof |
+| [Example app](app/example-app.md) | the worked example, `COUNTER`: one screen, one part and one kept file, and every place a new app touches, step by step; not in the firmware |
 | [OpenAI](app/openai.md) | the API key, the OpenAI client (`openai::Account`), conversation turns, models and the language model of each use, prices, the spending limit, the ledger of service costs |
 
 [Architecture](architecture.md): the law between the kernel, impshell and funcore, the rules every change follows, the one home of each concept, and the rule a new piece of code follows. Read it in full before changing the code.
