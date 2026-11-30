@@ -72,9 +72,24 @@ Destination::Counter => "counter",
 ```
 
 The tool's own description names the screen too, beside `wifi`: `..., wifi, the counter, brightness, ...`.
-The test beside `parse_destination` adds `open_counter` to its round trip; `declared_words_parse`'s counts
-grow by one, to 52 actions and 29 that open a screen; and the uses test adds `["counter", "brightness"]` to
-what `Use::to_word` gives.
+In the same file's tests, `action_acts` reads the new action, and `declared_words_parse`'s counts grow by
+one each: the actions `use_device` declares, and of them those that open a screen (the loop in that test
+then reads `open_counter` too):
+
+```rust
+// action_acts, in its table
+(act("open_counter", None), Some(Act::Open(Destination::Counter))),
+```
+
+In `uses.rs`, `use_lines` gains an assertion of its own; the one there pins the words earlier firmware
+kept, so it is not added to:
+
+```rust
+assert_eq!(
+    [Destination::Counter, Destination::Brightness].map(|destination| Use::Open(destination).to_word()),
+    ["counter", "brightness"]
+);
+```
 
 ## 3. The screen's state and its view
 
@@ -342,9 +357,51 @@ impl State {
 }
 ```
 
-Its `#[cfg(test)] mod tests` holds the rules as N3 asks: `kept_text_round_trip` (`7` writes `7\n` and reads
-back), `unreadable_file_starts_from_zero` (`""`, `"\n"`, a word, a negative and one past `MAX`),
-`wheel_steps_and_stops_at_the_ends`, and `report_and_keeps` (the read number stays until it is taken).
+Its tests hold every rule, as N3 asks:
+
+```rust
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn kept_text_round_trip() {
+        assert_eq!(to_text(7), "7\n");
+        assert_eq!(parse(&to_text(7)), 7);
+    }
+
+    #[test]
+    fn unreadable_file_starts_from_zero() {
+        for text in ["", "\n", "a word", "-1", "1000000"] {
+            assert_eq!(parse(text), START, "{text:?}");
+        }
+    }
+
+    #[test]
+    fn wheel_steps_and_stops_at_the_ends() {
+        assert_eq!(step(7, 1), 8);
+        assert_eq!(step(7, -1), 6);
+        assert_eq!(step(START, -1), START);
+        assert_eq!(step(MAX, 1), MAX);
+    }
+
+    #[test]
+    fn report_and_keeps() {
+        let mut state = State::default();
+        assert!(state.is_off());
+        state.keep(7);
+        assert!(!state.is_off());
+        assert_eq!(state.next_keep(), Some(7));
+        assert!(!state.is_off(), "a number being written is work");
+        state.add_report(Report::default());
+        assert!(state.is_off());
+        state.add_report(Report { number: Some(5) });
+        state.add_report(Report::default());
+        assert_eq!(state.take_report().number, Some(5), "the read number stays until it is taken");
+        assert_eq!(state.take_report().number, None);
+    }
+}
+```
 
 ## 7. The part and its thread
 
@@ -511,6 +568,13 @@ A real app, kept in the firmware, also changes these; the example leaves them ou
   places, and this page is the new app's.
 
 ## 10. Check it
+
+**`crates/funcore/examples/shot/main.rs`.** The shot renders only the screens its `SCREENS` lists, so the
+app gets a row there, the array's length growing by one:
+
+```rust
+("counter", &[Open("COUNTER")]),
+```
 
 The narrow tests first, then the whole gates:
 

@@ -257,6 +257,11 @@ device (owner, 2026-11-29): it is built once in the working tree to prove it, it
 into a docs page, and it is taken out again, so the firmware does not change. `docs/architecture.md` names
 each concept's home but holds no step-by-step recipes; this phase writes them. Check, with no device: the
 worked example, applied as its page says to a clean checkout, builds and passes the gates.
+Passed 2026-11-29, with no device: a worker given only `docs/app/example-app.md` and `AGENTS.md` applied
+the page to a tree as committed; its eight tests and every gate passed, and the shot rendered the counter in
+all six themes. It found four places the page fell short (a test it named wrongly, an assertion to add
+rather than extend, the counter's tests not spelled out, the shot's row not listed); the page now has each.
+The tree was put back as committed: the firmware does not change.
 
 **8. Other speech service (optional, deferred by the owner, 2026-11-29)**
 No speech runs on the Mac. If the owner wants one, behind a setting, send transcription and the spoken
