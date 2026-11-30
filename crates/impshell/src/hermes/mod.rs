@@ -70,6 +70,31 @@ fn ask_held(service: &Handle, online: &Online, address: SocketAddrV4, request: &
     Ok((status, answer.read_body()?))
 }
 
+fn messages(service: &Handle, online: &Online, address: SocketAddrV4, profile: Profile, offset: i16) -> hermes::Page {
+    let session = match session(service, profile) {
+        Ok(Some(session)) => session,
+        Ok(None) => return hermes::Page::None,
+        Err(e) => return hermes::Page::Failed(e.to_string()),
+    };
+    let key = match service.secret() {
+        Ok(Some(key)) => key,
+        Ok(None) => return hermes::Page::Failed(service::no_secret_line(Name::Hermes).to_string()),
+        Err(e) => return hermes::Page::Failed(e.to_string()),
+    };
+    let request = match hermes::to_messages_request(address, profile, &session, &key) {
+        Some(request) => request,
+        None => return hermes::Page::Failed(service::NO_ANSWER.to_string()),
+    };
+    let (status, body) = match ask_held(service, online, address, &request) {
+        Ok(answer) => answer,
+        Err(e) => return hermes::Page::Failed(e.to_string()),
+    };
+    match hermes::read_messages(status, &body, offset) {
+        Ok(days) => hermes::Page::Days { session, days },
+        Err(words) => hermes::Page::Failed(words),
+    }
+}
+
 fn list(
     service: &Handle,
     online: &Online,
@@ -144,6 +169,9 @@ fn work(service: Handle, online: Online, board: Arc<Board<State>>) {
                     Report::from_current_failed(e.to_string())
                 }
             },
+            Order::Messages { address, profile, offset, number } => {
+                Report::from_messages(number, messages(&service, &online, address, profile, offset))
+            }
         };
         board.lock().add_report(report);
         board.raise();

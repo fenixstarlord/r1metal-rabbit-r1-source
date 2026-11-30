@@ -135,15 +135,24 @@ impl Ui {
             return;
         };
         self.sessions.failure = None;
-        match selection.checked_sub(1).and_then(|at| self.sessions.rows.get(at)).cloned() {
+        let is_new = match selection.checked_sub(1).and_then(|at| self.sessions.rows.get(at)).cloned() {
             Some(session) => {
                 let current = Kept { id: session.id, title: Some(session.title) };
                 self.sessions.wanted = Some(Wanted::Switch(current));
+                false
             }
-            None => self.sessions.wanted = Some(Wanted::New),
-        }
+            None => {
+                self.sessions.wanted = Some(Wanted::New);
+                true
+            }
+        };
         self.sessions.is_listing = false;
         self.open_chat();
+        if is_new {
+            self.start_new_session();
+        } else {
+            self.start_message_fetch();
+        }
     }
 
     pub(super) fn view_sessions<'a>(&'a self, word: &'a mut String) -> View<'a> {
@@ -215,6 +224,10 @@ mod tests {
         ui.pick_session();
         assert_eq!(ui.screen, Some(Screen::Chat));
         assert!(matches!(ui.take_session_order(), Some(Order::Switch { .. })), "a session switches to it");
+        assert!(
+            matches!(ui.take_message_order(), Some(Order::Messages { .. })),
+            "the switched session's page is fetched after the switch"
+        );
     }
 
     #[test]
@@ -225,6 +238,7 @@ mod tests {
         ui.pick_session();
         assert_eq!(ui.screen, Some(Screen::Chat));
         assert!(matches!(ui.take_session_order(), Some(Order::New)), "NEW forgets the kept session, with no address");
+        assert!(ui.take_message_order().is_none(), "an empty conversation asks for nothing");
         let _ = ui.take_hermes_report(&Report::from_forgotten());
         let mut word = String::new();
         match ui.view_chat(&mut word, 0) {

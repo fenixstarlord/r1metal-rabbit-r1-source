@@ -181,6 +181,7 @@ to its first words was not logged then; phase 3 adds it to the turn's log line
 **3. Sessions**
 List, new, switch, current session kept across restarts and shown in the bar. Check: a session started on
 the R1 appears in Hermes, and switching changes what Hermes remembers.
+A click on a session loads it: its latest 200 messages show in the conversation itself, in their days and at their times, and what the owner says there is added to it (owner, 2026-11-29).
 Passed on the R1 2026-11-28 over the Hermes site's WiFi, with three spoken turns. NEW, then a turn: the
 session `Rabbit R1, 28 Nov 20:46` appeared in `post-assistant`. A switch to the older `Rabbit R1`, a turn,
 and a switch back, a turn: Hermes's own message lists show each turn in the session picked, and none in the
@@ -269,7 +270,7 @@ reply to another hosted speech service instead of OpenAI, direct from the R1 lik
 release-to-first-word and release-to-first-sound against OpenAI on the same phrases, on LTE. Keep
 whichever the owner prefers; the other stays selectable.
 
-**9. SMS (owner, 2026-11-29)**
+**9. SMS (owner, 2026-11-29; deferred by the owner until a SIM comes, 2026-11-29)**
 Texts through the R1's SIM. An `SMS` app lists the texts that came, newest first, reads one aloud on a
 touch on the robot, and sends a reply said by voice. Hermes is told of the texts that come and sends a
 text when asked in the conversation. Do it in this order, and stop at the first step that fails:

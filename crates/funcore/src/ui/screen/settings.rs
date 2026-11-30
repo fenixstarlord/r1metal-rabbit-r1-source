@@ -192,6 +192,9 @@ impl Ui {
         if let Some(current) = &report.current {
             is_changed |= self.take_current_session(current);
         }
+        if let Some(fetched) = &report.page {
+            is_changed |= self.take_message_page(fetched);
+        }
         if let Some(list) = &report.sessions {
             is_changed |= self.set_session_list(list.clone());
         }
@@ -208,6 +211,7 @@ impl Ui {
                     return false;
                 }
                 self.current_session = Some(session.clone());
+                self.ask_messages_if_current();
             }
             HermesCurrent::None => {
                 if self.current_session.take().is_none() {

@@ -9,6 +9,7 @@ use crate::domain::chat::state::{Chore, Lapse, Milestone, Report};
 use crate::domain::chat::tools::{Act, Asked, Destination, Readout};
 use crate::domain::chat::transcript::{Entry, EntryKind};
 use crate::domain::gallery::{Kind, PhotoRequest, PhotoSource};
+use crate::domain::hermes::{Day, Fetched, Order, Page};
 use crate::domain::memos::Request;
 use crate::domain::paper::markdown::{self, Blocks};
 use crate::domain::paper::rows::{self, Row};
@@ -34,6 +35,15 @@ use alloc::vec::Vec;
 const NAMELESS: &str = "ROBOT";
 const HOLD_THE_BUTTON: &str = "HOLD THE BUTTON TO TALK";
 const SEARCHED: &str = "searched online";
+const LOADING: &str = "LOADING";
+
+#[derive(Clone, PartialEq, Eq, Debug, Default)]
+enum Fetch {
+    #[default]
+    Idle,
+    Loading,
+    Failed(String),
+}
 
 /// What the interface does with a readout the model asked for.
 #[derive(Clone, PartialEq, Eq, Debug)]
@@ -74,6 +84,12 @@ pub(crate) struct Chat {
     photo_path: Option<String>,
     photo_request: Option<PhotoRequest>,
     photo_key: u64,
+    // The session's page the conversation shows instead of the day files, and the fetch that asked for it.
+    page: Option<Vec<Day>>,
+    fetch: Fetch,
+    fetch_wanted: bool,
+    fetch_number: u32,
+    fetching: Option<u32>,
 }
 
 impl Chat {
@@ -105,6 +121,11 @@ impl Chat {
             photo_path: None,
             photo_request: None,
             photo_key: 0,
+            page: None,
+            fetch: Fetch::Idle,
+            fetch_wanted: false,
+            fetch_number: 0,
+            fetching: None,
         }
     }
 }
@@ -145,7 +166,83 @@ impl Ui {
         if self.chat.is_muted {
             ready(&mut self.chat.keys, MAX_TEXT_CHARS);
         }
+        self.chat.page = None;
+        self.chat.fetch = Fetch::Idle;
+        self.chat.fetching = None;
+        self.chat.fetch_wanted = self.has_hermes() && self.current_session.is_some();
         self.chat.bids.push(Bid::Job(Chore::Open));
+    }
+
+    pub(super) fn ask_messages_if_current(&mut self) {
+        if self.does_chat_show() && self.has_hermes() && self.current_session.is_some() && self.chat.page.is_none() {
+            self.chat.fetch_wanted = true;
+        }
+    }
+
+    pub(super) fn start_message_fetch(&mut self) {
+        self.chat.page = None;
+        self.chat.fetch = Fetch::Loading;
+        self.chat.fetch_wanted = true;
+        self.chat.fetching = None;
+        self.lay_chat();
+    }
+
+    pub(super) fn start_new_session(&mut self) {
+        self.chat.page = Some(Vec::new());
+        self.chat.fetch = Fetch::Idle;
+        self.chat.fetch_wanted = false;
+        self.chat.fetching = None;
+        self.lay_chat();
+    }
+
+    /// The session's page the conversation asks of the Hermes part, at most once for each ask.
+    pub fn take_message_order(&mut self) -> Option<Order> {
+        if !core::mem::take(&mut self.chat.fetch_wanted) {
+            return None;
+        }
+        let address = self.settings.hermes_service?;
+        if !self.has_hermes() {
+            return None;
+        }
+        let number = self.chat.fetch_number.wrapping_add(1);
+        self.chat.fetch_number = number;
+        self.chat.fetching = Some(number);
+        self.chat.fetch = Fetch::Loading;
+        let profile = self.settings.hermes_profile;
+        Some(Order::Messages { address, profile, offset: self.settings.offset, number })
+    }
+
+    pub(super) fn take_message_page(&mut self, fetched: &Fetched) -> bool {
+        if self.chat.fetching != Some(fetched.number) {
+            return false;
+        }
+        self.chat.fetching = None;
+        let previous = self.chat.height;
+        let has_page_changed = match &fetched.page {
+            Page::None => self.chat.page.take().is_some() || self.chat.fetch != Fetch::Idle,
+            Page::Days { session, days } => {
+                self.chat.page = Some(days.clone());
+                if self.current_session.as_ref() != Some(session) {
+                    self.current_session = Some(session.clone());
+                }
+                true
+            }
+            Page::Failed(words) => {
+                self.chat.page = None;
+                self.chat.fetch = Fetch::Failed(words.clone());
+                true
+            }
+        };
+        if matches!(&fetched.page, Page::None | Page::Days { .. }) {
+            self.chat.fetch = Fetch::Idle;
+        }
+        if !has_page_changed {
+            return false;
+        }
+        self.lay_chat();
+        self.note_chat_growth(previous);
+        self.chat.has_asked_older = false;
+        self.does_chat_show()
     }
 
     /// Takes the mute state and the robot's name; true if the screen changed.
@@ -175,6 +272,7 @@ impl Ui {
     /// Takes the conversation's report; returns if the screen changed and what the interface does with the readout asked for.
     #[must_use]
     pub fn take_chat_report(&mut self, report: Report, now_ns: u64) -> (bool, Option<Reading>) {
+        let had_live = self.chat.live.is_some();
         let mut does_redraw = report.phase.is_some_and(|phase| self.set_chat_phase(phase, now_ns));
         if let Some((is_muted, name)) = report.identity {
             does_redraw |= self.set_chat_identity(is_muted, name.as_deref());
@@ -187,6 +285,9 @@ impl Ui {
         }
         if let Some(live) = report.current {
             does_redraw |= self.set_chat_live(live, now_ns);
+        }
+        if had_live && self.chat.live.is_none() && self.does_chat_show() && self.has_hermes() {
+            self.chat.fetch_wanted = true;
         }
         if let Some(has_photo) = report.has_photo {
             does_redraw |= self.set_chat_photo(has_photo);
@@ -219,6 +320,10 @@ impl Ui {
     }
 
     fn drop_chat_day(&mut self, day: &str) -> bool {
+        if self.chat.page.is_some() {
+            self.chat.days.retain(|known| known.0 != day);
+            return false;
+        }
         let count = self.chat.days.len();
         self.chat.days.retain(|known| known.0 != day);
         let is_dropped = self.chat.days.len() != count;
@@ -259,6 +364,21 @@ impl Ui {
     #[must_use]
     pub fn set_chat_day(&mut self, day: &str, entries: Vec<Entry>) -> bool {
         let at = self.chat.days.iter().position(|known| known.0 == day);
+        if self.chat.page.is_some() {
+            match at {
+                Some(at) => {
+                    if self.chat.days[at].1 == entries {
+                        return false;
+                    }
+                    self.chat.days[at].1 = entries;
+                }
+                None => {
+                    let place = self.chat.days.partition_point(|known| known.0.as_str() < day);
+                    self.chat.days.insert(place, (String::from(day), entries));
+                }
+            }
+            return false;
+        }
         let is_last = at.is_some_and(|at| at + 1 == self.chat.days.len());
         let previous = self.chat.height;
         match at {
@@ -483,12 +603,20 @@ impl Ui {
     pub(crate) fn lay_chat(&mut self) {
         let (mut lines, mut top) = (core::mem::take(&mut self.chat.lines), 0);
         lines.clear();
-        let days = core::mem::take(&mut self.chat.days);
-        for (day, entries) in &days {
-            self.talk_form().lay_day(day, &mut lines, &mut top);
-            entries.iter().for_each(|entry| self.lay_chat_entry(entry, &mut lines, &mut top));
+        if let Some(page) = core::mem::take(&mut self.chat.page) {
+            for day in &page {
+                self.talk_form().lay_day(&day.day, &mut lines, &mut top);
+                day.entries.iter().for_each(|entry| self.lay_chat_entry(entry, &mut lines, &mut top));
+            }
+            self.chat.page = Some(page);
+        } else {
+            let days = core::mem::take(&mut self.chat.days);
+            for (day, entries) in &days {
+                self.talk_form().lay_day(day, &mut lines, &mut top);
+                entries.iter().for_each(|entry| self.lay_chat_entry(entry, &mut lines, &mut top));
+            }
+            self.chat.days = days;
         }
-        self.chat.days = days;
         (self.chat.live_start, self.chat.entries_height, self.chat.lines) = (lines.len(), top, lines);
         self.note_chat_stale(0);
         self.lay_chat_live();
@@ -544,6 +672,7 @@ impl Ui {
 
     pub(super) fn note_chat_wheeled(&mut self, detents: i32) {
         if detents > 0
+            && self.chat.page.is_none()
             && self.chat.room.at == self.chat_max_scroll()
             && self.chat.may_have_older
             && !self.chat.has_asked_older
@@ -925,6 +1054,11 @@ impl Ui {
             self.chat.bids.push(Bid::Job(Chore::Hush));
             self.chat.keys.release();
             self.let_go_chat();
+            self.chat.page = None;
+            self.chat.fetch = Fetch::Idle;
+            self.chat.fetching = None;
+            self.chat.fetch_wanted = false;
+            self.lay_chat();
         }
     }
 
@@ -946,10 +1080,16 @@ impl Ui {
 
     pub(super) fn view_chat<'a>(&'a self, word: &'a mut String, now_ns: u64) -> View<'a> {
         if !self.chat.voice.write_word(now_ns, word) {
-            if let Some(title) = self.session_title().filter(|_| !self.chat.is_muted && self.has_hermes()) {
-                word.push_str(title);
-            } else {
-                word.push_str(if self.chat.is_muted { MUTED } else { HOLD_TO_TALK });
+            match &self.chat.fetch {
+                Fetch::Loading => word.push_str(LOADING),
+                Fetch::Failed(words) => word.push_str(words),
+                Fetch::Idle => {
+                    if let Some(title) = self.session_title().filter(|_| !self.chat.is_muted && self.has_hermes()) {
+                        word.push_str(title);
+                    } else {
+                        word.push_str(if self.chat.is_muted { MUTED } else { HOLD_TO_TALK });
+                    }
+                }
             }
         }
         let word: &'a str = word;
@@ -969,7 +1109,7 @@ mod tests {
     use crate::base::pixel::PixelFormat;
     use crate::base::time::Moment;
     use crate::domain::camera::Shot;
-    use crate::domain::settings::{Setting, Value};
+    use crate::domain::settings::{Setting, Settings, Value};
     use crate::input::Event;
     use crate::ui::HOLD_TO_TALK_NS;
     use crate::ui::screen::input::DOUBLE_CLICK_NS;
@@ -1187,5 +1327,109 @@ mod tests {
         press(&mut ui, 0);
         ui.handle(Event::PttUp, HOLD_TO_TALK_NS);
         assert!(matches!(ui.take_chat_bids().as_slice(), [Bid::Send]), "a hold sends at once");
+    }
+
+    use crate::domain::hermes::{Current as HermesCurrent, Kept, Report as HermesReport};
+
+    fn at_hermes(ui: &mut Ui) {
+        let settings = Settings { hermes_service: Some("10.2.0.5:8642".parse().unwrap()), ..Settings::default() };
+        let _ = ui.set_settings(settings);
+        let _ = ui.take_hermes_report(&HermesReport { has_key: Some(true), ..HermesReport::default() });
+        let kept = Kept { id: String::from("sess_1"), title: Some(String::from("Rabbit R1")) };
+        let _ = ui.take_hermes_report(&HermesReport {
+            current: Some(HermesCurrent::Session(kept)),
+            ..HermesReport::default()
+        });
+    }
+
+    #[test]
+    fn opening_asks_for_the_sessions_page() {
+        let mut ui = fresh_ui();
+        assert!(ui.take_message_order().is_none(), "without Hermes and a session nothing is asked");
+        at_hermes(&mut ui);
+        assert!(
+            matches!(ui.take_message_order(), Some(Order::Messages { .. })),
+            "the session known, the conversation asks for its page"
+        );
+        assert!(ui.take_message_order().is_none(), "once for each ask");
+        let mut word = String::new();
+        match ui.view_chat(&mut word, 0) {
+            View::Chat { words, .. } => assert_eq!(words.status, Some(LOADING), "while the fetch runs"),
+            _ => panic!("the conversation shows as a chat"),
+        }
+    }
+
+    #[test]
+    fn a_turns_end_asks_again() {
+        let mut ui = fresh_ui();
+        at_hermes(&mut ui);
+        let _ = ui.take_message_order();
+        let now = Moment::from_seconds(1_792_159_320);
+        let live = Entry::new(EntryKind::Robot, &now, "the reply");
+        let _ = ui.take_chat_report(Report { current: Some(Some(live)), ..Report::default() }, 0);
+        let _ = ui.take_chat_report(Report { current: Some(None), ..Report::default() }, 0);
+        assert!(
+            matches!(ui.take_message_order(), Some(Order::Messages { .. })),
+            "the turn over, what shows is what Hermes keeps"
+        );
+    }
+
+    #[test]
+    fn a_failed_fetch_tells_its_words_and_shows_the_day_files() {
+        let mut ui = fresh_ui();
+        at_hermes(&mut ui);
+        let _ = ui.take_message_order();
+        let number = ui.chat.fetching.expect("the ask waits for its answer");
+        let _ =
+            ui.take_hermes_report(&HermesReport::from_messages(number, Page::Failed(String::from("NO SUCH SESSION"))));
+        let mut word = String::new();
+        match ui.view_chat(&mut word, 0) {
+            View::Chat { words, .. } => assert_eq!(words.status, Some("NO SUCH SESSION")),
+            _ => panic!("the conversation shows as a chat"),
+        }
+        assert!(ui.chat.page.is_none(), "the day files show again");
+    }
+
+    #[test]
+    fn a_page_shows_instead_of_the_day_files() {
+        let mut ui = fresh_ui();
+        at_hermes(&mut ui);
+        let _ = ui.take_message_order();
+        let number = ui.chat.fetching.expect("the ask waits for its answer");
+        let today = Moment::from_seconds(1_792_159_320);
+        let days = vec![Day {
+            day: String::from("20261016"),
+            entries: vec![Entry::new(EntryKind::Robot, &today, "remote words")],
+        }];
+        let session = Kept { id: String::from("sess_1"), title: Some(String::from("Laptop talk")) };
+        let _ = ui.take_hermes_report(&HermesReport::from_messages(number, Page::Days { session, days }));
+        assert!(ui.chat.page.is_some(), "the page is what shows");
+        assert!(ui.chat.days.is_empty(), "the day files wait under it");
+        assert!(ui.chat.lines.iter().any(|line| line.kind == LineKind::Day), "a day line starts the page");
+        let mut word = String::new();
+        match ui.view_chat(&mut word, 0) {
+            View::Chat { words, .. } => {
+                assert_eq!(words.status, Some("Laptop talk"), "the page's session titles the bar")
+            }
+            _ => panic!("the conversation shows as a chat"),
+        }
+        ui.leave_chat();
+        assert!(ui.chat.page.is_none() && ui.chat.fetch == Fetch::Idle, "leaving lets go of the page");
+    }
+
+    #[test]
+    fn a_stale_page_is_dropped() {
+        let mut ui = fresh_ui();
+        at_hermes(&mut ui);
+        let _ = ui.take_message_order();
+        let number = ui.chat.fetching.expect("the ask waits for its answer");
+        ui.start_new_session();
+        let days = vec![Day {
+            day: String::from("20261016"),
+            entries: vec![Entry::new(EntryKind::Robot, &Moment::from_seconds(1_792_159_320), "old words")],
+        }];
+        let session = Kept { id: String::from("sess_1"), title: None };
+        let _ = ui.take_hermes_report(&HermesReport::from_messages(number, Page::Days { session, days }));
+        assert!(matches!(&ui.chat.page, Some(page) if page.is_empty()), "NEW's empty conversation stays");
     }
 }

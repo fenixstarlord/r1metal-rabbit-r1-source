@@ -1,9 +1,11 @@
 //! The Hermes service behind the device's own tunnel: the key it is asked with, a check's requests, the sessions list and the kept current session, and a conversation's turn.
 
 use crate::base::json::{escape, items, number_at, text_at, unescape, value_at};
-use crate::base::time::Moment;
+use crate::base::time::{Moment, offset};
 use crate::codec::http::{CLOSE, GET, NOT_FOUND, OK, POST, UNAUTHORIZED, USER_AGENT, write_request};
+use crate::domain::chat::InputKind;
 use crate::domain::chat::message;
+use crate::domain::chat::transcript::{Entry, EntryKind};
 use crate::domain::service::{self, NO_ANSWER, NO_REQUEST, NO_TUNNEL};
 use crate::domain::settings::Settings;
 use crate::openai::chat::answer::Event;
@@ -20,6 +22,7 @@ use core::time::Duration;
 
 /// The file the conversation's session is kept in.
 pub const SESSION_FILE: &str = "session";
+const SHOWN_MESSAGES: usize = 200;
 const DEFAULT_PROFILE: &str = "post-assistant";
 const PROFILE_MOST: usize = 64;
 const SESSION_MOST: usize = 128;
@@ -36,6 +39,8 @@ const NOT_FOLLOWED: &str = "the course was not followed";
 const KEY_REFUSED_WORDS: &str = "the key is refused";
 const NO_SESSION_WORDS: &str = "the service named no session";
 const NO_LIST_WORDS: &str = "the list did not read";
+const NO_MESSAGES_WORDS: &str = "the messages did not read";
+const NO_SUCH_SESSION_WORDS: &str = "NO SUCH SESSION";
 const UNTITLED: &str = "Untitled";
 const LIST_MOST: usize = 30;
 const PREVIEW_WORDS: usize = 6;
@@ -244,6 +249,124 @@ pub fn read_list(status: u16, body: &[u8], current: Option<&Kept>) -> Result<Vec
         UNAUTHORIZED => Err(String::from(KEY_REFUSED_WORDS)),
         other => Err(format!("the service did not answer: status {other}")),
     }
+}
+
+/// The request of a session's latest messages.
+pub fn to_messages_request(address: SocketAddrV4, profile: Profile, session: &Kept, key: &str) -> Option<Vec<u8>> {
+    if !is_session_id(&session.id) {
+        return None;
+    }
+    let path =
+        to_profile_path(profile, &format!("{SESSION}/{}/messages?limit={SHOWN_MESSAGES}&order=latest", session.id));
+    to_request(address, &path, Some(key))
+}
+
+/// A day of a session's page: its compact date and the entries it shows.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct Day {
+    pub(crate) day: String,
+    pub(crate) entries: Vec<Entry>,
+}
+
+/// What a fetch of a session's messages shows.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub enum Page {
+    /// No session is kept, so the conversation shows the device's own days.
+    None,
+    /// The session's messages, by day.
+    Days { session: Kept, days: Vec<Day> },
+    /// The page did not come, with why.
+    Failed(String),
+}
+
+// What a fetch came to, with the number of the ask it answers.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub(crate) struct Fetched {
+    pub(crate) number: u32,
+    pub(crate) page: Page,
+}
+
+/// The days a session's messages answer shows, or why it gave none.
+pub fn read_messages(status: u16, body: &[u8], offset: i16) -> Result<Vec<Day>, String> {
+    match status {
+        OK => {
+            let text = core::str::from_utf8(body).map_err(|_| String::from(NO_MESSAGES_WORDS))?;
+            let data = value_at(text, &["data"]).filter(|data| data.starts_with('['));
+            data.map(|_| to_days(text, offset)).ok_or_else(|| String::from(NO_MESSAGES_WORDS))
+        }
+        UNAUTHORIZED => Err(String::from(KEY_REFUSED_WORDS)),
+        NOT_FOUND => Err(String::from(NO_SUCH_SESSION_WORDS)),
+        other => Err(format!("the service did not answer: status {other}")),
+    }
+}
+
+// The words of a row and how many photos it carried.
+fn to_row_text(row: &str) -> (String, usize) {
+    match value_at(row, &["content"]) {
+        Some(value) if value.starts_with('[') => {
+            let mut text = String::new();
+            let mut images = 0;
+            for part in items(row, &["content"]) {
+                match text_at(part, &["type"]).map(unescape).as_deref() {
+                    Some("input_text") => {
+                        let words = text_at(part, &["text"]).map(unescape).unwrap_or_default();
+                        if !text.is_empty() && !words.is_empty() {
+                            text.push(' ');
+                        }
+                        text.push_str(&words);
+                    }
+                    Some("input_image") => images += 1,
+                    _ => {}
+                }
+            }
+            (text, images)
+        }
+        Some(value) if value.starts_with('"') => (text_at(row, &["content"]).map(unescape).unwrap_or_default(), 0),
+        _ => (String::new(), 0),
+    }
+}
+
+// The rows the conversation shows, oldest first, grouped by their local day: the plain messages of the user and the robot.
+fn to_days(text: &str, offset: i16) -> Vec<Day> {
+    let mut days: Vec<Day> = Vec::new();
+    for row in items(text, &["data"]) {
+        if text_at(row, &["display_kind"]).is_some() {
+            continue;
+        }
+        let role = text_at(row, &["role"]).map(unescape).unwrap_or_default();
+        if role != "user" && role != "assistant" {
+            continue;
+        }
+        let Some(utc) = seconds_at(row, &["timestamp"]) else {
+            continue;
+        };
+        let moment = Moment::from_seconds(offset::to_local(utc, offset));
+        let (words, images) = to_row_text(row);
+        let (words, kind) = message::without_stamp(&words);
+        let words = message::without_photo_words(words);
+        let mut entries: Vec<Entry> = Vec::new();
+        match role.as_str() {
+            "user" => {
+                if !words.is_empty() {
+                    entries.push(Entry::new(EntryKind::User(kind.unwrap_or(InputKind::Text)), &moment, words));
+                }
+                for _ in 0..images {
+                    entries.push(Entry::shown(&moment, None));
+                }
+            }
+            _ if !words.is_empty() => entries.push(Entry::new(EntryKind::Robot, &moment, words)),
+            _ => {}
+        }
+        if entries.is_empty() {
+            continue;
+        }
+        let day = moment.to_compact_date();
+        match days.last_mut() {
+            Some(last) if last.day == day => last.entries.extend(entries),
+            _ => days.push(Day { day, entries }),
+        }
+    }
+    days
 }
 
 // The request that makes a session with that title.
@@ -803,6 +926,8 @@ pub struct Report {
     pub(crate) sessions: Option<Result<Vec<Session>, String>>,
     /// What became of the current session.
     pub current: Option<Current>,
+    // The page a fetch asked for, with the number of the ask.
+    pub(crate) page: Option<Fetched>,
 }
 
 impl Report {
@@ -841,6 +966,11 @@ impl Report {
         Report { current: Some(Current::Failed(reason)), ..Report::default() }
     }
 
+    /// The report of a fetch of a session's messages.
+    pub fn from_messages(number: u32, page: Page) -> Report {
+        Report { page: Some(Fetched { number, page }), ..Report::default() }
+    }
+
     fn merge(self, newer: Report) -> Report {
         Report {
             has_key: newer.has_key.or(self.has_key),
@@ -848,6 +978,7 @@ impl Report {
             check: newer.check.or(self.check),
             sessions: newer.sessions.or(self.sessions),
             current: newer.current.or(self.current),
+            page: newer.page.or(self.page),
         }
     }
 }
@@ -866,6 +997,8 @@ pub enum Order {
     Switch { profile: Profile, session: Kept },
     // Forgets the kept session, so the next turn makes one.
     New,
+    // Reads the kept session's latest messages for the ask numbered `number`, on a clock `offset` minutes ahead of UTC.
+    Messages { address: SocketAddrV4, profile: Profile, offset: i16, number: u32 },
 }
 
 /// The state the part's thread and the main loop share.
@@ -977,6 +1110,70 @@ mod tests {
         assert_eq!(read_list(OK, b"not json", None), Err(NO_LIST_WORDS.to_string()));
         assert_eq!(read_list(UNAUTHORIZED, b"", None), Err(KEY_REFUSED_WORDS.to_string()));
         assert_eq!(read_list(500, b"", None), Err("the service did not answer: status 500".to_string()));
+    }
+
+    const MESSAGES_ANSWER: &str = r#"{"object":"list","session_id":"sess_1","data":[
+        {"id":1,"role":"user","content":"[Friday 16 October 2026, 14:02, Vienna, spoken] Hello [With this message, a photo the user took with the device's camera.]","timestamp":1795894800.5},
+        {"id":2,"role":"assistant","content":"Hi there","timestamp":1795894810,"reasoning":"think"},
+        {"id":3,"role":"tool","content":"tool words","tool_name":"x","timestamp":1795894820},
+        {"id":4,"role":"system","content":"system words","timestamp":1795894830},
+        {"id":5,"role":"assistant","content":null,"tool_calls":[{"id":"c"}],"timestamp":1795894840},
+        {"id":6,"role":"assistant","content":"hidden","display_kind":"hidden","timestamp":1795894850},
+        {"id":7,"role":"user","content":[{"type":"input_text","text":"[Saturday 17 October 2026, 09:05, typed] Second day"},{"type":"input_image","image_url":"data:image/jpeg;base64,AA=="}],"timestamp":1795981500}
+    ],"pagination":{"limit":200,"offset":0,"order":"latest","returned":7}}"#;
+
+    #[test]
+    fn messages_request_bytes() {
+        let session = Kept { id: "sess_1".to_string(), title: None };
+        let request = to_messages_request(ADDRESS, Profile::default(), &session, "secret-key").unwrap();
+        let text = String::from_utf8(request).unwrap();
+        assert!(
+            text.starts_with("GET /p/post-assistant/api/sessions/sess_1/messages?limit=200&order=latest HTTP/1.1\r\n"),
+            "the session's latest messages under the profile, {SHOWN_MESSAGES} at most"
+        );
+        assert!(text.contains("Authorization: Bearer secret-key\r\n"));
+        let bad = Kept { id: "a/b".to_string(), title: None };
+        assert!(to_messages_request(ADDRESS, Profile::default(), &bad, "secret-key").is_none(), "no path out of an id");
+    }
+
+    #[test]
+    fn messages_rows_read_in_order() {
+        let days = read_messages(OK, MESSAGES_ANSWER.as_bytes(), 0).unwrap();
+        let keys: Vec<&str> = days.iter().map(|day| day.day.as_str()).collect();
+        assert_eq!(keys, ["20261128", "20261129"], "the rows' days, oldest first, the order the answer holds");
+        let first = &days[0].entries;
+        assert_eq!(
+            first.iter().map(|entry| (entry.kind, entry.text.as_str())).collect::<Vec<_>>(),
+            [(EntryKind::User(InputKind::Voice), "Hello"), (EntryKind::Robot, "Hi there")],
+            "a user's words without the stamp and the photo's words, then the robot's reply"
+        );
+        assert_eq!(first[0].time, "19:40", "the row's timestamp as the local time of day");
+        let second = &days[1].entries;
+        assert_eq!(
+            second.iter().map(|entry| (entry.kind, entry.text.as_str())).collect::<Vec<_>>(),
+            [(EntryKind::User(InputKind::Text), "Second day"), (EntryKind::Shown, "")],
+            "typed parts joined, and an image part a paper clip that names no file"
+        );
+        assert_eq!(second[0].time, "19:45", "the local time of a timestamp that carries a fraction");
+        assert!(second.iter().all(|entry| entry.photo.is_none()), "a fetched photo has no kept file");
+    }
+
+    #[test]
+    fn messages_take_the_settings_offset() {
+        let answer = br#"{"data":[{"role":"user","content":"no stamp","timestamp":1795894800}]}"#;
+        let days = read_messages(OK, answer, 300).unwrap();
+        assert_eq!((days[0].day.as_str(), days[0].entries[0].time.as_str()), ("20261129", "00:40"));
+        assert_eq!(days[0].entries[0].text, "no stamp", "a message without a stamp keeps its words");
+    }
+
+    #[test]
+    fn messages_failures() {
+        assert_eq!(read_messages(NOT_FOUND, b"", 0), Err(NO_SUCH_SESSION_WORDS.to_string()));
+        assert_eq!(read_messages(UNAUTHORIZED, b"", 0), Err(KEY_REFUSED_WORDS.to_string()));
+        assert_eq!(read_messages(OK, b"{}", 0), Err(NO_MESSAGES_WORDS.to_string()));
+        assert_eq!(read_messages(OK, b"not json", 0), Err(NO_MESSAGES_WORDS.to_string()));
+        assert_eq!(read_messages(500, b"", 0), Err("the service did not answer: status 500".to_string()));
+        assert_eq!(read_messages(OK, br#"{"data":[]}"#, 0), Ok(Vec::new()), "a session with no message shows none");
     }
 
     #[test]
