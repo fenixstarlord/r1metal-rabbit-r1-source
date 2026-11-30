@@ -40,6 +40,7 @@ pub(crate) enum List {
     Call,
     Bell,
     BellEntry,
+    Stopwatch,
     Rundowns,
     Rundown,
     Menu(usize),
@@ -50,7 +51,7 @@ pub(crate) enum List {
 }
 
 impl List {
-    pub(in crate::ui) const SCREENS: [List; 25] = [
+    pub(in crate::ui) const SCREENS: [List; 26] = [
         List::Networks,
         List::Known,
         List::Cost,
@@ -70,6 +71,7 @@ impl List {
         List::Call,
         List::Bell,
         List::BellEntry,
+        List::Stopwatch,
         List::Rundowns,
         List::Rundown,
         List::Key,
@@ -98,6 +100,7 @@ impl List {
             Screen::CallChoice => List::CallChoice,
             Screen::Bell => List::Bell,
             Screen::BellEntry => List::BellEntry,
+            Screen::Stopwatch => List::Stopwatch,
             Screen::Rundowns => List::Rundowns,
             Screen::Rundown => List::Rundown,
             Screen::Ring => List::Ring,
@@ -160,6 +163,7 @@ impl Ui {
             List::Call => &self.calls.lines,
             List::Bell => &self.bells.list,
             List::BellEntry => &self.bells.page,
+            List::Stopwatch => &self.watch.grid,
             List::Rundowns => &self.rundowns.list,
             List::Rundown => &self.rundowns.page,
             List::Menu(level) => self.tree.levels[level].menu().expect("a menu's lines stand in its grid"),
@@ -191,6 +195,7 @@ impl Ui {
             List::Call => &mut self.calls.lines,
             List::Bell => &mut self.bells.list,
             List::BellEntry => &mut self.bells.page,
+            List::Stopwatch => &mut self.watch.grid,
             List::Rundowns => &mut self.rundowns.list,
             List::Rundown => &mut self.rundowns.page,
             List::Menu(level) => self.tree.levels[level].menu_mut().expect("a menu's lines stand in its grid"),
@@ -222,6 +227,7 @@ impl Ui {
             List::Call => self.call_item(index),
             List::Bell => self.bell_item(index),
             List::BellEntry => self.bell_entry_item(index),
+            List::Stopwatch => self.stopwatch_item(index),
             List::Rundowns => self.rundowns_item(index),
             List::Rundown => self.rundown_item(index),
             List::Menu(level) => self.menu_item(level, index),
@@ -262,6 +268,7 @@ impl Ui {
             | List::Call
             | List::Bell
             | List::BellEntry
+            | List::Stopwatch
             | List::Rundowns
             | List::Rundown
             | List::Key
@@ -405,7 +412,8 @@ impl Ui {
     }
 
     pub(in crate::ui) fn is_dial(&self, list: List) -> bool {
-        self.look().list.form == ListForm::Dial && !matches!(list, List::Key | List::Ring | List::Incoming)
+        self.look().list.form == ListForm::Dial
+            && !matches!(list, List::Key | List::Ring | List::Incoming | List::Stopwatch)
     }
 
     pub(in crate::ui) fn dial_list(&self) -> Option<List> {

@@ -1,6 +1,7 @@
 extern crate std;
 
 use crate::base::time::Moment;
+use crate::domain::bell::stopwatch;
 use crate::domain::bell::{self, Bell};
 use crate::domain::chat::InputKind;
 use crate::domain::chat::memory::Memory;
@@ -295,6 +296,7 @@ fn file_paths_stable() {
         (INTERFACE, settings::FILE, ".r1metal/interface/settings"),
         (INTERFACE, flash::STAMP_FILE, ".r1metal/interface/flash"),
         (INTERFACE, bell::FILE, ".r1metal/interface/bell"),
+        (stopwatch::DIRECTORY, stopwatch::FILE, ".r1metal/bell/stopwatch"),
         (INTERFACE, news::topics::FILE, ".r1metal/interface/rundowns"),
         (battery::DIRECTORY, battery::FILE, ".r1metal/battery/gauge"),
         (battery::DIRECTORY, usage::FILE, ".r1metal/battery/usage"),

@@ -35,8 +35,10 @@ const HOLD_AND_SAY: &str = "HOLD AND SAY WHEN";
 const SET: &str = "SET";
 const TEXT: &str = "TEXT";
 const CANCEL: &str = "CANCEL";
-// The list's first line takes a request; what is set follows it.
-const FIRST_ENTRY: usize = 1;
+// The stopwatch's line stands first, then the line that takes a request; what is set follows them.
+const STOPWATCH_LINE: usize = 0;
+const REQUEST_LINE: usize = 1;
+const FIRST_ENTRY: usize = 2;
 
 const fn kind_word(kind: Kind) -> &'static str {
     match kind {
@@ -382,14 +384,17 @@ impl Ui {
     }
 
     pub(crate) fn bell_item(&self, index: usize) -> Option<Item> {
-        let Some(at) = index.checked_sub(FIRST_ENTRY) else {
+        if index == STOPWATCH_LINE {
+            return Some(self.stopwatch_bell_item());
+        }
+        if index == REQUEST_LINE {
             return Some(if self.bells.request.voice.is_listening() {
                 Item::new(SET, WHAT_YOU_SAY).with_recording().with_aside(Aside::Meter)
             } else {
                 Item::new(NEW, HOLD_AND_SAY).with_recording()
             });
-        };
-        let (name, when) = self.entry_words(self.bells.listed.get(at)?);
+        }
+        let (name, when) = self.entry_words(self.bells.listed.get(index.checked_sub(FIRST_ENTRY)?)?);
         Some(Item::lead(name, when))
     }
 
@@ -412,8 +417,13 @@ impl Ui {
         if self.release_request(RequestList::Bell) {
             return;
         }
+        match self.bells.list.selection {
+            STOPWATCH_LINE => return self.open_stopwatch(),
+            REQUEST_LINE => return self.press_request(RequestList::Bell),
+            _ => {}
+        }
         let Some(at) = self.bells.list.selection.checked_sub(FIRST_ENTRY) else {
-            return self.press_request(RequestList::Bell);
+            return self.swing_line();
         };
         let Some(entry) = self.bells.listed.get(at).cloned() else {
             return self.swing_line();

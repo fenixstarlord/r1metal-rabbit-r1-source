@@ -43,6 +43,7 @@ impl App {
 
     pub(super) fn tick(&mut self, now: u64, pass: &mut Pass) {
         self.cycle.note_change(self.ui.set_time(sys::realtime_seconds()));
+        self.ui.set_wall_ns(sys::realtime_ns());
         self.cycle.note_change(self.ui.fade(now));
         let action = self.ui.tick(now);
         self.act(action, now, pass);

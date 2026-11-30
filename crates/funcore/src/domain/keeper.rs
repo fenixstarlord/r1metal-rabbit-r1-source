@@ -1,6 +1,7 @@
 //! What the settings thread is handed and what it shares.
 
 use super::bell::Bell;
+use super::bell::stopwatch::Stopwatch;
 use super::flash::Flash;
 use super::news::topics::Topics;
 use super::settings::Settings;
@@ -57,6 +58,7 @@ pub fn to_flash_line(flash: &Flash, settings: &Settings, has_key: bool) -> Strin
 pub enum Order {
     Keep(Settings),
     Bell(Bell),
+    Stopwatch(Stopwatch),
     Rundowns(Topics),
     Networks(Change, Option<Place>),
     Place(Place),
@@ -71,6 +73,7 @@ pub struct StoredSettings {
     pub known: Vec<Entry>,
     pub key: Option<String>,
     pub bell: Bell,
+    pub stopwatch: Stopwatch,
     pub topics: Topics,
 }
 
@@ -168,6 +171,7 @@ mod tests {
             known: Vec::new(),
             key: None,
             bell: Bell::default(),
+            stopwatch: Stopwatch::default(),
             topics: Topics::default(),
         }
     }

@@ -1,5 +1,6 @@
 //! What the data partition holds for the parts above storage.
 
+use super::bell::stopwatch;
 use super::todo;
 use super::uses;
 use crate::openai::key;
@@ -7,8 +8,9 @@ use crate::signal::device;
 use crate::storage::CHAT_PRIVATE;
 
 /// Directories of the private directory, made once the safe is open.
-pub const PRIVATE_DIRECTORIES: [&str; 8] = [
+pub const PRIVATE_DIRECTORIES: [&str; 9] = [
     key::DIRECTORY,
+    stopwatch::DIRECTORY,
     uses::DIRECTORY,
     CHAT_PRIVATE,
     todo::DIRECTORY,

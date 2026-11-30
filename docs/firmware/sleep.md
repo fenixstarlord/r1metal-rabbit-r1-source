@@ -55,7 +55,7 @@ During sleep only what the button needs stays powered. The clock alarm may wake 
 
 ## Clock
 
-The system clock and the RTC keep UTC; the kernel sets one from the other at boot. The on-screen clock shows UTC plus the offset setting, in minutes. The offset also applies to photo and recording file names, the ledger's months and the USB drive's timestamps. Certificates, a recording's internal time and filesystem timestamps use UTC. The device has no time zones.
+The system clock and the RTC keep UTC; the kernel sets one from the other at boot. The on-screen clock shows UTC plus the offset setting, in minutes. The stopwatch is kept by the same wall clock, so a sleep or a restart loses none of its time ([Interface](../app/interface.md#the-bell)). The offset also applies to photo and recording file names, the ledger's months and the USB drive's timestamps. Certificates, a recording's internal time and filesystem timestamps use UTC. The device has no time zones.
 
 | Set by | Sets | How |
 |---|---|---|

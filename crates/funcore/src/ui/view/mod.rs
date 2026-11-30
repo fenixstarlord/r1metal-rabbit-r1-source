@@ -74,7 +74,8 @@ impl Ui {
         let call = self.is_hearing_call().then_some(List::Call);
         if let Some(list) = note.or(request.map(RequestList::list)).or(call) {
             let grid = self.grid_of(list);
-            let area = grid.selection_area().filter(|_| grid.selection == 0 && !self.is_dial(list))?;
+            let line = request.map_or(0, |request| self.request_line(request));
+            let area = grid.selection_area().filter(|_| grid.selection == line && !self.is_dial(list))?;
             let (width, height) = grid.place_size();
             let Rect { x: left, y: top, .. } = area.centre(width as i32, height as i32);
             let inset = if self.does_cut() { self.ruler.typed_left() } else { self.ruler.framed_inset() };
@@ -327,6 +328,19 @@ impl Ui {
         self.corner.draw(pen, &self.kit(), self.look().corner, &facts);
     }
 
+    fn draw_stopwatch(&self, pen: &mut Pen<'_, '_>, time: &str, name: &str, words: &BarWords<'_>) {
+        pen.fill(pen.bounds(), self.roles.background);
+        let (ruler, roles) = (&self.ruler, self.roles);
+        let room = ruler.under_bar();
+        let cell = ruler.cell();
+        let scale = (room.w / (time.len() as i32 * cell).max(1)).clamp(1, 2);
+        let width = time.len() as i32 * cell * scale;
+        let (left, top) = (ruler.centre_left(width), room.y + ruler.gap);
+        pen.text(None, &ruler.heading, (left, top), time, roles.text, scale);
+        self.draw_rows(pen, List::Stopwatch);
+        self.draw_bar(pen, name, words);
+    }
+
     fn draw_clock_view(&self, pen: &mut Pen<'_, '_>, name: &str, words: &BarWords<'_>, scale: &Scale<'_>) {
         if let Some(list) = self.dial_list() {
             return self.draw_lines(pen, list, name, words);
@@ -371,6 +385,7 @@ impl Ui {
             }
             View::Gauges { name, words, gauges } => self.draw_gauge_view(pen, name, &words, gauges),
             View::Clock { name, words, scale } => self.draw_clock_view(pen, name, &words, &scale),
+            View::Stopwatch { name, words, time } => self.draw_stopwatch(pen, time, name, &words),
             View::Text { name, words, room, keys } => {
                 self.draw_text_room(pen, room, keys, None);
                 self.draw_reader_delete(pen);

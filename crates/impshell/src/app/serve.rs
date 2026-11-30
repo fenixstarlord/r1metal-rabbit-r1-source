@@ -61,6 +61,7 @@ impl App {
                     self.cycle.note_change(self.ui.recall(stored.settings));
                     self.cycle.note_change(self.ui.set_known(stored.known));
                     self.cycle.note_change(self.ui.recall_bell(stored.bell));
+                    self.cycle.note_change(self.ui.recall_stopwatch(stored.stopwatch));
                     self.cycle.note_change(self.ui.recall_rundowns(stored.topics));
                     self.parts.editor.set_topics(self.ui.kept_rundowns().clone());
                     self.parts.keys.begin(stored.key);

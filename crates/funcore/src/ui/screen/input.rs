@@ -20,6 +20,8 @@ pub(super) const DOUBLE_CLICK_NS: u64 = 300_000_000;
 pub(in crate::ui) struct PendingClick {
     screen: Option<Screen>,
     due_ns: u64,
+    // The wall moment the button came up, which the stopwatch's click takes.
+    wall_ns: Option<u64>,
 }
 
 /// The screen that follows the device's pose.
@@ -250,6 +252,7 @@ impl Ui {
 
     fn press(&mut self, now_ns: u64) {
         self.hold_start = Some(now_ns);
+        self.watch.hold_ns = self.now_wall_ns();
         if let Some(voice) = self.talk_screen() {
             self.press_home(voice, now_ns);
         }
@@ -269,7 +272,7 @@ impl Ui {
         if self.keys_up().is_some() {
             return self.click_now(screen, now_ns);
         }
-        self.pending_click = Some(PendingClick { screen, due_ns: now_ns + DOUBLE_CLICK_NS });
+        self.pending_click = Some(PendingClick { screen, due_ns: now_ns + DOUBLE_CLICK_NS, wall_ns: self.wall_ns });
         None
     }
 
@@ -316,6 +319,10 @@ impl Ui {
         let click = self.pending_click.take()?;
         self.does_redraw = true;
         match click.screen {
+            Some(Screen::Stopwatch) => {
+                self.click_stopwatch(click.wall_ns);
+                None
+            }
             Some(Screen::Chat) => {
                 self.click_chat_after_wait();
                 None
@@ -337,7 +344,8 @@ impl Ui {
     }
 
     pub(super) fn defer_click(&mut self, screen: Screen, now_ns: u64) {
-        self.pending_click = Some(PendingClick { screen: Some(screen), due_ns: now_ns + DOUBLE_CLICK_NS });
+        self.pending_click =
+            Some(PendingClick { screen: Some(screen), due_ns: now_ns + DOUBLE_CLICK_NS, wall_ns: self.wall_ns });
     }
 
     fn drop_click(&mut self, screen: Option<Screen>) {
@@ -376,7 +384,8 @@ impl Ui {
                 | Screen::Safe
                 | Screen::Link
                 | Screen::Keyboard
-                | Screen::Pin,
+                | Screen::Pin
+                | Screen::Stopwatch,
             ) => {}
             Some(Screen::Signal) => self.pick_signal(),
             Some(Screen::Calls) => self.pick_call(),
@@ -455,6 +464,7 @@ impl Ui {
             Some(Screen::Shown) => {}
             Some(Screen::Brightness | Screen::Volume) => self.adjust(-detents.signum()),
             Some(Screen::Clock) => return self.wheel_clock(-detents.signum()),
+            Some(Screen::Stopwatch) => self.wheel_watch(detents),
             Some(Screen::Finder(Kind::Video)) if self.finder.recording.is_some() => {}
             Some(Screen::Finder(_)) => self.turn_camera(detents),
             Some(Screen::Call) if self.is_video_call() => self.turn_call_camera(detents),

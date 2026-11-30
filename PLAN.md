@@ -324,8 +324,12 @@ Check: the morning's agenda shows on a swipe left, also offline once fetched, an
 
 **12. Stopwatch (owner, 2026-11-29)**
 A stopwatch on the R1, beside the bell's timers: start, stop, lap and reset, its time kept running while
-the screen is dark or the R1 sleeps. Where it stands in the tree and how the button and the wheel drive it
-are settled with the owner when the phase starts. Check: a stopwatch started, left through a sleep, reads
+the screen is dark or the R1 sleeps. A `STOPWATCH` line at the top of the bell's list opens its screen
+(owner, 2026-11-29): large digits, the laps under them. A click starts and stops it; holding the button
+while it runs marks a lap, while it is stopped resets it; the wheel scrolls the laps (owner, 2026-11-29).
+A start, a stop and a lap take the moment the button is let go or held, not the moment the click acts
+after its wait for a second press, and the stopwatch is kept by the wall clock in a file, so a sleep or
+a restart loses none of its time. Check: a stopwatch started, left through a sleep, reads
 the right time against a phone's.
 
 **13. Strip**

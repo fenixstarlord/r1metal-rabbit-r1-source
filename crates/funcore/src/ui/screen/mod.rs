@@ -28,6 +28,7 @@ mod settings;
 mod shows;
 pub(super) mod signal;
 pub(super) mod sleep;
+pub(super) mod stopwatch;
 pub(super) mod talk;
 mod tally;
 pub(super) mod themes;
@@ -109,6 +110,7 @@ pub(super) enum Screen {
     Clock,
     Bell,
     BellEntry,
+    Stopwatch,
     Ring,
     Rundowns,
     Rundown,
@@ -122,6 +124,7 @@ impl Screen {
             Screen::Roll(kind) => Screen::Grid(kind),
             Screen::Shown => Screen::Chat,
             Screen::BellEntry => Screen::Bell,
+            Screen::Stopwatch => Screen::Bell,
             Screen::Rundown => Screen::Rundowns,
             Screen::Spending => Screen::Cost,
             Screen::Share => Screen::Spending,
@@ -175,6 +178,11 @@ pub(super) enum View<'a> {
         name: &'a str,
         words: BarWords<'a>,
         scale: Scale<'a>,
+    },
+    Stopwatch {
+        name: &'a str,
+        words: BarWords<'a>,
+        time: &'a str,
     },
     Text {
         name: &'a str,

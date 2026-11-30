@@ -9,6 +9,7 @@ use r1_funcore::base::time::{NANOS_PER_MS, NANOS_PER_SECOND};
 use r1_funcore::cell::modem::Status as ModemStatus;
 use r1_funcore::domain::bell::Bell;
 use r1_funcore::domain::bell::state::Report as BellReport;
+use r1_funcore::domain::bell::stopwatch::Stopwatch as StopwatchState;
 use r1_funcore::domain::calls::{Ending, Member, Phase as CallPhase, View as CallView};
 use r1_funcore::domain::camera::{Development, Outcome, Review, Shot, Viewfinder};
 use r1_funcore::domain::cause::Cause;
@@ -91,6 +92,10 @@ const SAMPLE_ALARM: u64 = 1_791_529_200;
 // Friday 2026-11-20 09:00.
 const SAMPLE_REMINDER: u64 = 1_795_165_200;
 const SAMPLE_TIMER_S: u64 = 300;
+// The stopwatch's start and the time it runs to in the shots, with three laps.
+const STOPWATCH_START_NS: u64 = SAMPLE_TIME * NANOS_PER_SECOND;
+const STOPWATCH_RUN_NS: u64 = 143 * NANOS_PER_SECOND + 450_000_000;
+const STOPWATCH_LAPS_NS: [u64; 3] = [12_340_000_000, 50_000_000_000, 143_450_000_000];
 // Lights three of the microphone's four blocks.
 const SAMPLE_PEAK: u32 = 2000;
 const SAMPLE_POKEMON: u32 = 25;
@@ -196,14 +201,15 @@ const CAMERA_FAILED: &str = "call video camera failed";
 // A call's ending and a note show for a second: what is rendered of them stands half of that.
 const ENDING_FRAMES: u64 = NANOS_PER_SECOND / 2 / FRAME_NS;
 
-const SCREENS: [(&str, &[Step]); 106] = [
+const SCREENS: [(&str, &[Step]); 107] = [
     ("home", &[]),
     ("home alarm", &[]),
     ("home alarm offline", &[]),
     ("home mobile", &[]),
     ("bell", &[Open("BELL")]),
     ("bell listening", &[Open("BELL")]),
-    ("bell entry", &[Open("BELL"), Lines(1)]),
+    ("bell entry", &[Open("BELL"), Lines(2)]),
+    ("stopwatch", &[Open("BELL"), Lines(0)]),
     ("bell rings", &[]),
     ("bell chosen", &[Stand("BELL")]),
     (FEATURES_NEWS, &[Open("SETTINGS"), Open("FEATURES"), Open("NEWS")]),
@@ -1322,6 +1328,11 @@ fn themes(folder: &str) {
                 ui.recall_bell(Bell::parse(&format!(
                     "entry clock {SAMPLE_ALARM}\nentry clock {SAMPLE_REMINDER} dentist at ten\nentry span {timer} tea\n"
                 )));
+                let [first, second, third] = STOPWATCH_LAPS_NS;
+                let text = format!("running {STOPWATCH_START_NS} 0\n{first}\n{second}\n{third}\n");
+                ui.take_changed_stopwatch();
+                ui.recall_stopwatch(StopwatchState::parse(&text));
+                ui.set_wall_ns(STOPWATCH_START_NS + STOPWATCH_RUN_NS);
             }
             if name == "home mobile" {
                 ui.set_link(Some(Way::Cell));
@@ -1461,6 +1472,14 @@ fn themes(folder: &str) {
             // The alarm and the timer are due by then, and ring in their window over home.
             if name == "bell rings" {
                 ui.ring(SAMPLE_ALARM, now);
+                settle(&mut ui, &mut now);
+            }
+            if name == "stopwatch" {
+                let [first, second, third] = STOPWATCH_LAPS_NS;
+                let text = format!("running {STOPWATCH_START_NS} 0\n{first}\n{second}\n{third}\n");
+                ui.take_changed_stopwatch();
+                ui.recall_stopwatch(StopwatchState::parse(&text));
+                ui.set_wall_ns(STOPWATCH_START_NS + STOPWATCH_RUN_NS);
                 settle(&mut ui, &mut now);
             }
             let mut picture = Canvas::new(WIDTH, HEIGHT);

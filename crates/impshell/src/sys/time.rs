@@ -39,6 +39,11 @@ pub fn cpu_ns() -> u64 {
     clock_ns(libc::CLOCK_PROCESS_CPUTIME_ID)
 }
 
+/// The wall clock, in nanoseconds since the start of 1970.
+pub fn realtime_ns() -> u64 {
+    clock_ns(libc::CLOCK_REALTIME)
+}
+
 /// The wall clock, in seconds since the start of 1970.
 pub fn realtime_seconds() -> u64 {
     clock_ns(libc::CLOCK_REALTIME) / NANOS_PER_SECOND

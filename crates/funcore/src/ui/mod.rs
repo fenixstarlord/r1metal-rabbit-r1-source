@@ -122,10 +122,12 @@ pub struct Ui {
     current_session: Option<crate::domain::hermes::Kept>,
     session_profile: Option<crate::domain::hermes::Profile>,
     bells: screen::bell::Bells,
+    watch: screen::stopwatch::Watch,
     rundowns: screen::rundowns::Rundowns,
     notice_count: u32,
     tally: Tally,
     utc: Option<u64>,
+    wall_ns: Option<u64>,
     clock: Option<(String, String)>,
     screen: Option<Screen>,
     hold_start: Option<u64>,
@@ -267,10 +269,12 @@ impl Ui {
             current_session: None,
             session_profile: None,
             bells: screen::bell::Bells::new(),
+            watch: screen::stopwatch::Watch::new(),
             rundowns: screen::rundowns::Rundowns::new(),
             notice_count: 0,
             tally: Tally::default(),
             utc: None,
+            wall_ns: None,
             clock: None,
             screen: None,
             hold_start: None,
@@ -394,7 +398,9 @@ impl Ui {
         self.set_ruler();
         self.set_line_lengths();
         for list in List::SCREENS {
-            let grid = if self.has_cards(list) {
+            let grid = if list == List::Stopwatch {
+                self.watch_grid()
+            } else if self.has_cards(list) {
                 self.board_grid(BOARD_COLUMNS, BOARD_ROWS / CARD_ROWS).with_fill()
             } else {
                 self.list_grid()
@@ -611,6 +617,7 @@ impl Ui {
                 !self.themes.cards_grid.is_resting() || !self.themes.cards.is_resting() || self.themes.cards_due != 0
             }
             Some(Screen::Finder(_)) => !self.is_review_resting(),
+            Some(Screen::Stopwatch | Screen::Bell) => is_listed || self.is_watch_moving(),
             Some(_) => is_listed,
         };
         let does_unfold = self.does_room_unfold() || !self.bar_word.unfold.is_resting();
@@ -636,6 +643,7 @@ impl Ui {
     pub fn deadline(&self) -> Option<u64> {
         let minute = self.utc.map(|utc| self.ticking.tick_ns + seconds_to_next_minute(utc) * NANOS_PER_SECOND);
         let talk = self.talk_start.map(|(start_ns, _)| start_ns + HOLD_TO_TALK_NS);
+        let watch = self.watch_hold_due();
         let is_billed = !self.charge.is_plugged || self.is_billed();
         let idle =
             self.used_at.filter(|_| !self.is_in_use() && is_billed).map(|at| at + screen::sleep::IDLE_TO_SLEEP_NS);
@@ -659,6 +667,7 @@ impl Ui {
         let due = [
             minute,
             talk,
+            watch,
             idle,
             darkening,
             note,
@@ -714,6 +723,8 @@ impl Ui {
         self.show_ring(now_ns);
         self.tick_call(now_ns);
         self.hold_on_robot(now_ns);
+        self.hold_watch(now_ns);
+        self.tick_watch();
         if self.screen == Some(Screen::Themes) {
             self.advance_themes(now_ns);
         }
@@ -753,7 +764,7 @@ impl Ui {
 
     fn let_go(&mut self, now_ns: u64) {
         self.let_go_home();
-        (self.hold_start, self.pressed_on) = (None, None);
+        (self.hold_start, self.pressed_on, self.watch.hold_ns) = (None, None, None);
         for list in List::SCREENS {
             self.grid_of_mut(list).press(false);
         }

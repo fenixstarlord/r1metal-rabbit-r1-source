@@ -1,6 +1,7 @@
 //! What the bell rings for: every alarm, reminder and timer that is set, and how a model sets and cancels one.
 
 pub mod state;
+pub mod stopwatch;
 
 use super::settings::Settings;
 use crate::base::json::{number_at, text_at, unescape, value_at};

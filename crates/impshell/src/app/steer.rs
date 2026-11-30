@@ -89,6 +89,7 @@ impl App {
                             console.log(&self.event_line);
                         }
                     }
+                    self.ui.set_wall_ns(sys::realtime_ns());
                     let action = self.ui.handle(event, now);
                     // A frame is drawn for what changes the picture: a finger moving over a text changes none.
                     self.cycle.note_change(self.ui.does_redraw());
@@ -157,6 +158,12 @@ impl App {
         }
         if let Some(bell) = self.ui.take_changed_bell() {
             self.parts.keeper.keep_bell(bell);
+        }
+        if let Some(stopwatch) = self.ui.take_changed_stopwatch() {
+            self.parts.keeper.keep_stopwatch(stopwatch);
+        }
+        for line in self.ui.take_stopwatch_lines() {
+            log!("{line}");
         }
         if let Some(kept) = self.ui.take_changed_rundowns() {
             self.parts.editor.set_topics(kept.clone());

@@ -14,8 +14,8 @@ pub use sched::{
     set_worker_priority, spawn_background,
 };
 pub use time::{
-    boottime_ms, boottime_ns, boottime_seconds, cpu_ns, monotonic, monotonic_ns, realtime_ms, realtime_seconds,
-    set_realtime,
+    boottime_ms, boottime_ns, boottime_seconds, cpu_ns, monotonic, monotonic_ns, realtime_ms, realtime_ns,
+    realtime_seconds, set_realtime,
 };
 
 use crate::log;

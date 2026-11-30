@@ -313,12 +313,18 @@ impl Ui {
         }
     }
 
-    // The list stands on its first line, which takes what is said from now on.
-    pub(super) fn press_request(&mut self, list: RequestList) {
-        let first = match list {
+    // The line of a list that takes a request: the bell's under its stopwatch.
+    pub(in crate::ui) fn request_line(&self, list: RequestList) -> usize {
+        match list {
+            RequestList::Bell => 1,
+            RequestList::Rundowns => 0,
             RequestList::ToDo => self.todo.add_line(),
-            RequestList::Bell | RequestList::Rundowns => 0,
-        };
+        }
+    }
+
+    // The list stands on the line that takes a request, which takes what is said from now on.
+    pub(super) fn press_request(&mut self, list: RequestList) {
+        let first = self.request_line(list);
         self.grid_of_mut(list.list()).choose(first);
         match list {
             RequestList::Bell => {

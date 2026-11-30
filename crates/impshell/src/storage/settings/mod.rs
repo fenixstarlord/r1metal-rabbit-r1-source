@@ -4,6 +4,7 @@ use crate::log;
 use crate::storage::Data;
 use crate::sync::Board;
 use r1_funcore::base::handoff::Step;
+use r1_funcore::domain::bell::stopwatch::{self, Stopwatch};
 use r1_funcore::domain::bell::{self, Bell};
 use r1_funcore::domain::flash::{Flash, STAMP_FILE};
 use r1_funcore::domain::keeper::{
@@ -51,6 +52,30 @@ fn write_bell(data: &Data, bell: &Bell) {
         Ok(()) => log!("{}", bell.to_kept_line()),
         Err(e) => log!("bell: keeping what is set: {e}"),
     }
+}
+
+fn write_stopwatch(data: &Data, stopwatch: &Stopwatch) {
+    match data.put(stopwatch::DIRECTORY, stopwatch::FILE, stopwatch.to_text().as_bytes()) {
+        Ok(()) => log!("{}", stopwatch.to_kept_line()),
+        Err(e) => log!("stopwatch: keeping it: {e}"),
+    }
+}
+
+// The stopwatch an earlier run kept, at zero where none was kept or its file does not read.
+fn read_stopwatch(partition: Option<&Data>) -> Stopwatch {
+    let Some(data) = partition else {
+        return Stopwatch::default();
+    };
+    let kept = match data.text(stopwatch::DIRECTORY, stopwatch::FILE) {
+        Ok(Some(text)) => Stopwatch::parse(&text),
+        Ok(None) => Stopwatch::default(),
+        Err(e) => {
+            log!("stopwatch: reading what was kept: {e}");
+            Stopwatch::default()
+        }
+    };
+    log!("{}", kept.to_read_line());
+    kept
 }
 
 // The bell an earlier run kept: what an earlier firmware kept of it among the settings is kept in the bell's own file from here on.
@@ -148,13 +173,16 @@ fn work(data: &Data, board: &Board<State>, flash: Option<Flash>) {
     let (kept, text) = read_settings(partition);
     let (settings, key, mut pending_stamp) = apply_flash(partition, kept, flash);
     let bell = read_bell(partition, text.as_deref());
+    let stopwatch = read_stopwatch(partition);
     let topics = read_topics(partition, text.as_deref());
     let known = networks::read_known(partition);
     board.lock().known = known.clone();
     let secret = networks::read_secret(partition);
     board.lock().secret = secret;
     let places = networks::read_places(partition, &known);
-    board.lock().begin_serving(places, StoredSettings { settings, known: known.entries(), key, bell, topics });
+    board
+        .lock()
+        .begin_serving(places, StoredSettings { settings, known: known.entries(), key, bell, stopwatch, topics });
     board.raise();
     while let Step::Serve(order) = board.wait(State::next_step) {
         match order {
@@ -163,6 +191,7 @@ fn work(data: &Data, board: &Board<State>, flash: Option<Flash>) {
                 Err(e) => log!("{}", to_unwritten_line(&stored, &e)),
             },
             Order::Bell(bell) => write_bell(data, &bell),
+            Order::Stopwatch(stopwatch) => write_stopwatch(data, &stopwatch),
             Order::Rundowns(kept) => write_topics(data, &kept),
             Order::Networks(change, place) => {
                 let line = change.to_log_line();
@@ -274,6 +303,11 @@ impl Keeper {
     /// Queues the bell for storing.
     pub fn keep_bell(&self, bell: Bell) {
         add_order(&self.board, Order::Bell(bell));
+    }
+
+    /// Queues the stopwatch for storing.
+    pub fn keep_stopwatch(&self, stopwatch: Stopwatch) {
+        add_order(&self.board, Order::Stopwatch(stopwatch));
     }
 
     /// Queues the rundowns for storing.

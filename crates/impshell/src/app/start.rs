@@ -49,6 +49,7 @@ use r1_funcore::base::handoff::{Attempt, Latch};
 use r1_funcore::domain::app::cycle::Cycle;
 use r1_funcore::domain::app::light::Light;
 use r1_funcore::domain::app::{self, Boost};
+use r1_funcore::domain::bell::stopwatch;
 use r1_funcore::domain::camera::CallPicture;
 use r1_funcore::domain::{device, magic, news, place, router, service, todo, tunnel, uses};
 use r1_funcore::gfx::panel::to_shape;
@@ -97,7 +98,7 @@ impl App {
         let fb = Framebuffer::open().inspect_err(|e| log!("framebuffer: {e}")).ok();
         let storage = require(&mut epoll, Epoll::add, Source::Storage, Storage::start(), Storage::fd);
         let drive = Drive::start(storage.data()).inspect_err(|e| log!("drive: {e}")).ok();
-        let scope = storage.within(&[INTERFACE, wifi::DIRECTORY, uses::DIRECTORY]);
+        let scope = storage.within(&[INTERFACE, stopwatch::DIRECTORY, wifi::DIRECTORY, uses::DIRECTORY]);
         let keeper = require(&mut epoll, Epoll::add, Source::Settings, Keeper::start(scope, flash), Keeper::fd);
         let logs = Logs::start(storage.within(&[logs::DIRECTORY]));
         let logs = require(&mut epoll, Epoll::add, Source::Logs, logs, Logs::fd);

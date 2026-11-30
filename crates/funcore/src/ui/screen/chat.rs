@@ -696,6 +696,7 @@ impl Ui {
                 | Screen::Key
                 | Screen::Safe
                 | Screen::Ring
+                | Screen::Stopwatch
                 | Screen::Call
                 | Screen::Incoming
                 | Screen::Chat

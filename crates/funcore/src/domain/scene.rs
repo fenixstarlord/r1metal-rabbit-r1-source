@@ -36,6 +36,7 @@ pub(crate) const THEMES: &str = "THEMES";
 pub(crate) const COLORS: &str = "COLORS";
 pub(crate) const CLOCK: &str = "CLOCK";
 pub(crate) const BELL: &str = "BELL";
+pub(crate) const STOPWATCH: &str = "STOPWATCH";
 pub(crate) const PASSPHRASE: &str = "PASSPHRASE";
 pub(super) const USB_DRIVE: &str = "USB DRIVE";
 pub(crate) const DRIVE: &str = "DRIVE";
@@ -190,6 +191,7 @@ pub enum Scene {
     Clock,
     Bell,
     BellEntry,
+    Stopwatch,
     Ring,
     Rundowns,
     Rundown,
@@ -274,6 +276,7 @@ impl Scene {
             Scene::Clock => (CLOCK, ""),
             Scene::Bell => (BELL, ""),
             Scene::BellEntry => (BELL, "ENTRY"),
+            Scene::Stopwatch => (STOPWATCH, ""),
             Scene::Ring => (BELL, "RINGS"),
             Scene::Rundowns => (RUNDOWNS, ""),
             Scene::Rundown => (RUNDOWNS, "ENTRY"),
@@ -346,6 +349,7 @@ mod tests {
             (Scene::Clock, ("CLOCK", "")),
             (Scene::Bell, ("BELL", "")),
             (Scene::BellEntry, ("BELL", "ENTRY")),
+            (Scene::Stopwatch, ("STOPWATCH", "")),
             (Scene::Ring, ("BELL", "RINGS")),
             (Scene::Rundowns, ("RUNDOWNS", "")),
             (Scene::Rundown, ("RUNDOWNS", "ENTRY")),
