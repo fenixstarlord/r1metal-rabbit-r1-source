@@ -86,11 +86,11 @@ impl App {
             Source::Talk => self.serve_talk(now),
             Source::Editor => self.cycle.note_change(self.ui.take_editor_report(self.parts.editor.latest(), now)),
             Source::Aloud => {
-                let Report { text, reply, signal, heard } = self.parts.reader.latest();
+                let Report { text, reply, signal, todo, heard } = self.parts.reader.latest();
                 if let Some((round, count)) = heard {
                     self.parts.chat.set_heard(round, count);
                 }
-                for (round, source, phase) in [text, reply, signal].into_iter().flatten() {
+                for (round, source, phase) in [text, reply, signal, todo].into_iter().flatten() {
                     match source {
                         ReadingSource::Text(_) | ReadingSource::Web => {
                             self.cycle.note_change(self.ui.set_reading_phase(round, phase, now));
@@ -98,6 +98,9 @@ impl App {
                         ReadingSource::Reply => self.parts.chat.set_voice_phase(round, phase),
                         ReadingSource::Signal => {
                             self.cycle.note_change(self.ui.set_signal_reading_phase(round, phase));
+                        }
+                        ReadingSource::Todo => {
+                            self.cycle.note_change(self.ui.set_todo_reading_phase(round, phase, now));
                         }
                     }
                 }
@@ -119,6 +122,7 @@ impl App {
                 let report = self.parts.curator.latest();
                 self.cycle.note_change(self.ui.take_rundowns_report(report, now));
             }
+            Source::Todo => self.serve_todo(now, pass),
             Source::Signal => {
                 let mut report = self.parts.signal.latest();
                 if let Some(reply) = report.reply.take() {
@@ -302,6 +306,15 @@ impl App {
         }
         if let Some(outcome) = report.check.or(report.status).or(report.summary) {
             pass.add_power(self.host.answer_result(&outcome, &mut self.ui, self.parts.modem.is_usable()));
+        }
+    }
+
+    fn serve_todo(&mut self, now: u64, pass: &mut Pass) {
+        let report = self.parts.todo.latest();
+        let console = report.console.clone();
+        self.cycle.note_change(self.ui.take_todo_report(report, now));
+        if let Some(answer) = console {
+            pass.add_power(self.host.answer_lines(&answer, &mut self.ui, self.parts.modem.is_usable()));
         }
     }
 

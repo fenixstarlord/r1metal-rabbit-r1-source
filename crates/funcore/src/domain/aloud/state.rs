@@ -22,6 +22,8 @@ pub struct Report {
     pub text: Option<ReadingPhase>,
     pub reply: Option<ReadingPhase>,
     pub signal: Option<ReadingPhase>,
+    /// The To Do's question.
+    pub todo: Option<ReadingPhase>,
     /// How many passages of the reply of a number were heard to their end.
     pub heard: Option<(u32, usize)>,
 }
@@ -64,7 +66,7 @@ impl State {
         match source {
             ReadingSource::Reply => self.reply.as_ref().filter(|reply| reply.0 == round).map(|reply| &reply.1),
             // The script kept is the wanted reading's: one it replaced says nothing more.
-            ReadingSource::Text(_) | ReadingSource::Signal | ReadingSource::Web => {
+            ReadingSource::Text(_) | ReadingSource::Signal | ReadingSource::Web | ReadingSource::Todo => {
                 self.script.as_ref().filter(|_| self.is_wanted((round, source)))
             }
         }
@@ -96,6 +98,7 @@ impl State {
             ReadingSource::Text(_) | ReadingSource::Web => &mut self.report.text,
             ReadingSource::Reply => &mut self.report.reply,
             ReadingSource::Signal => &mut self.report.signal,
+            ReadingSource::Todo => &mut self.report.todo,
         };
         core::mem::replace(slot, entry) != entry
     }

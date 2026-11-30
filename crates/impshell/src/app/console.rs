@@ -10,7 +10,7 @@ use r1_funcore::domain::console::answer::{
 };
 #[cfg(feature = "debug-shell")]
 use r1_funcore::domain::console::command::DeviceTunnel;
-use r1_funcore::domain::console::command::{Capabilities, Command, Hermes, Refusal, Speakr, read_line};
+use r1_funcore::domain::console::command::{Capabilities, Command, Hermes, Refusal, Speakr, Todo, read_line};
 use r1_funcore::domain::console::queue::Queue;
 use r1_funcore::domain::console::wire::{Line, Reply, TOO_LONG};
 use r1_funcore::domain::hermes::Order as HermesOrder;
@@ -39,6 +39,7 @@ pub(super) struct Requests {
     pub(super) tunnel_order: Option<(r1_funcore::domain::tunnel::Name, TunnelOrder)>,
     pub(super) hermes: Option<HermesOrder>,
     pub(super) speakr: Option<SpeakrOrder>,
+    pub(super) todo: Option<r1_funcore::domain::todo::Chore>,
     pub(super) pin: Option<Pin>,
     pub(super) attach: Option<bool>,
     pub(super) at: Vec<String>,
@@ -186,6 +187,23 @@ fn execute(
                 }
             }
         },
+        Command::Todo(todo) => {
+            let settings = ui.settings();
+            let Some(address) = settings.hermes_service else {
+                reply.err(service::NO_ADDRESS);
+                return;
+            };
+            let standing = r1_funcore::domain::todo::Standing {
+                address: Some(address),
+                profile: settings.hermes_profile,
+                offset: settings.offset,
+            };
+            requests.todo = Some(match todo {
+                Todo::Show => r1_funcore::domain::todo::Chore::ConsoleRefresh(standing),
+                Todo::Add(words) => r1_funcore::domain::todo::Chore::ConsoleAdd { words, standing },
+                Todo::Done(id) => r1_funcore::domain::todo::Chore::ConsoleComplete { id, standing },
+            });
+        }
         Command::Speakr(speakr) => match speakr {
             Speakr::Show => {
                 reply.data(&to_speakr_answer(ui.settings().speakr_service, ui.has_speakr_token()));
@@ -316,6 +334,20 @@ impl Host {
     ) -> Option<Power> {
         let Host { console, requests, dispatch, is_recordable } = self;
         let answer = dispatch.queue.take_keep_answer(&result);
+        let port = console.as_mut()?;
+        answer.iter().for_each(|reply| port.answer(reply));
+        run_lines(port, ui, (requests, dispatch), (*is_recordable, is_cell_usable))
+    }
+
+    // Answers the host what the To Do's verb came to, a line per item, and runs the lines that waited behind it.
+    pub(super) fn answer_lines(
+        &mut self,
+        outcome: &Result<Vec<String>, String>,
+        ui: &mut Ui,
+        is_cell_usable: bool,
+    ) -> Option<Power> {
+        let Host { console, requests, dispatch, is_recordable } = self;
+        let answer = dispatch.queue.take_lines_answer(outcome);
         let port = console.as_mut()?;
         answer.iter().for_each(|reply| port.answer(reply));
         run_lines(port, ui, (requests, dispatch), (*is_recordable, is_cell_usable))

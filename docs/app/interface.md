@@ -6,13 +6,14 @@ The interface has six themes (`Theme` in `gfx::theme`, each a `Layout` in `ui/la
 
 ## Screen tree
 
-All themes present the same screen tree (`TREE` in `ui/screen/tree.rs`), walked the same way in each (`Tree`): the theme shows each level as a stage of icons, as a menu, or in Rail a level whose lines each open something as its rail (`Shape`). Each node is shown always, only once unlocked, only while the R1 is linked to Signal, or never (`Presence`); what each level shows is reckoned in one place from both facts (`Ui::reveal`), which the unlock and the link's change go through, a line that stays standing on its node. A node marked extra (`extra`) is shown only in firmware built with `r1 build --enable-extras` (feature `extras`), and never otherwise.
+All themes present the same screen tree (`TREE` in `ui/screen/tree.rs`), walked the same way in each (`Tree`): the theme shows each level as a stage of icons, as a menu, or in Rail a level whose lines each open something as its rail (`Shape`). Each node is shown always, only once unlocked, only while the R1 is linked to Signal, only while a Hermes address and key are kept, or never (`Presence`); what each level shows is reckoned in one place from those facts (`Ui::reveal`), which the unlock, the link's change and the Hermes key's change go through, a line that stays standing on its node. A node marked extra (`extra`) is shown only in firmware built with `r1 build --enable-extras` (feature `extras`), and never otherwise.
 
 | Top level | Behind it |
 |---|---|
 | `CHAT`, the robot's place | no stage; opens the conversation |
 | `SESSIONS` | no stage; opens the Hermes conversation's sessions; shown while a Hermes address and key are kept |
 | `SPEAKR` | no stage; opens the recordings kept with Speakr, each by its own state |
+| `TO DO` | no stage; opens Hermes's open Reminders on the `Work` list; shown while a Hermes address and key are kept ([To Do](#to-do)) |
 | `SIGNAL` | no stage; opens Signal's conversations, or the link window while the R1 is not linked |
 | `CALLS` | no stage; opens Signal's calls; shown while the R1 is linked ([Calls](#calls)) |
 | `CAMERA` | `PHOTO`, `VIDEO`, `PICTURES`, `VIDEOS` |
@@ -42,6 +43,7 @@ In the other five themes each stage of the tree is a menu, a list of lines (`ui/
 | `PICTURES` | `24, 3 TODAY`, or `24` with none taken today |
 | `VIDEOS` | `6` |
 | `SPEAKR` | `3, LAST 0:42` |
+| `TO DO` | how many are open (`4 OPEN`), or `NONE OPEN` |
 | `NEWS` | `TODAY'S READY` once today's edition holds a rundown |
 | `RUNDOWNS` | how many of the rundowns kept are made (`2 OF 3 MADE`), or `NONE KEPT` |
 | `WEB` | where the page that shows is from: its site in capitals (`EN.WIKIPEDIA.ORG`), or the title of a page the model wrote; else `SAY OR TYPE WHERE TO GO` |
@@ -69,7 +71,7 @@ The counts come from the threads that own the files (`Tally`): the `gallery` thr
 
 **Suggestions (Companion).** Companion's home lists `PHOTO`, `PICTURES` and `NEWS` (`SUGGESTED`), then `EVERYTHING`, which opens the whole tree, as rows like every list of Companion: an icon in the mark colour before the name, on no card. A suggestion has no subtitle.
 
-**Uses.** Every run of a menu action, in every theme, whether started by hand on the stages, a menu or a suggestion, or by the conversation (`Ui::run_action`), and in Rail a screen the pane opened once a click gives it the wheel (`Ui::enter_rail_screen`), is kept by its word (`Use::to_word`): `chat`, `signal`, `calls`, `photo`, `video`, `pictures`, `videos`, `notes`, `translator`, `news`, `rundowns`, `web`, `pokedex`, `wifi`, `brightness`, `volume`, `themes`, `colours`, `clock`, `bell`, `passphrase`, `pin`, `tunnel`, `cost`, `power`, `about`, `memory`, `days`, `forget`, `debug`, `robot`. The `settings` thread appends it with its UTC second to `.r1metal/analytics/uses`, whatever the logging ([Storage](../firmware/storage.md)).
+**Uses.** Every run of a menu action, in every theme, whether started by hand on the stages, a menu or a suggestion, or by the conversation (`Ui::run_action`), and in Rail a screen the pane opened once a click gives it the wheel (`Ui::enter_rail_screen`), is kept by its word (`Use::to_word`): `chat`, `signal`, `calls`, `photo`, `video`, `pictures`, `videos`, `notes`, `translator`, `news`, `rundowns`, `todo`, `web`, `pokedex`, `wifi`, `brightness`, `volume`, `themes`, `colours`, `clock`, `bell`, `passphrase`, `pin`, `tunnel`, `cost`, `power`, `about`, `memory`, `days`, `forget`, `debug`, `robot`. The `settings` thread appends it with its UTC second to `.r1metal/analytics/uses`, whatever the logging ([Storage](../firmware/storage.md)).
 
 Above the suggestions the robot speaks at most two lines: a greeting by hour (`Good morning.` from 05:00, `Good afternoon.` from 12:00, `Good evening.` from 18:00, `Good night.` from 22:00, `Hello.` while the time is unknown), then, where they apply, `I am low, at 12%. A cable soon?`, `Anna wrote.` or `3 people wrote.` while Signal messages wait unread, `Today's news is ready.`, `I keep 3 notes.` (`I keep a note.`), and `I am at 64%.` or `I am on the cable, at 64%.`. A sentence that does not fit is dropped; a full greeting reads `Good afternoon. Today's news is ready. I keep 3 notes. I am at 64%.`
 
@@ -334,6 +336,15 @@ The robot looks at the newest row, at the bottom while new rows arrived below, o
 `SESSIONS`, after `CHAT` (`ui/screen/sessions.rs`), lists the Hermes conversation's sessions while a Hermes address and key are kept; without either the leaf is not shown (`Presence::Hermes`). Opening it asks the Hermes thread for the list ([Chat](chat.md#sessions)); meanwhile the bar shows `LOOKING`, or the words the request failed with. A failure leaves the first line alone.
 
 The first line is `NEW`; after it each session's title, with how long ago it was active under it (`3 MIN AGO`, `2 H AGO`, `4 D AGO`, `NOW`). The current session is marked `IN USE` before its age, as the WiFi list marks the network in use. The wheel scrolls the list. A click on `NEW` forgets the kept session and opens the conversation; nothing goes over the network, and the next turn makes a session titled by the local date and time (`Rabbit R1, 28 Nov 19:40`). A click on a session switches to it and opens the conversation, which fetches and shows the session's latest 200 messages ([Chat](chat.md#sessions)); while they come the bar says `LOADING`, and one that fails leaves the R1's day files and its words in place of the title, `NO SUCH SESSION` where Hermes does not know the session. A switch whose file cannot be written shows its words in the bar. The bar shows the selected line's position. A turn said in a session another surface made forks it and carries on there, the bar then telling the fork's title as it tells any session's ([Chat](chat.md#a-turn-with-hermes)).
+
+## To Do
+
+`checklist`, after `SPEAKR` (`ui/screen/todo.rs`), lists the open items of the Reminders `Work` list and adds to it by voice, through Hermes: a to-do said on the R1 appears on the owner's phone, one added on the phone shows on the R1, and a tick on the R1 completes it on the phone. It is shown while a Hermes address and key are kept (`Presence::Hermes`). The JSON and the completing are Hermes's own routes; the rest is in [Chat](chat.md#the-to-do-session).
+
+- **The list** (`Screen::ToDo`). The list's own line is `ADD` over `HOLD AND SAY IT`, with the recording mark the rundowns' `NEW` line has. Hermes's question or failure, after an add it could not settle, stands above `ADD` in a line of its own: `HERMES ASKS` over its words. Under `ADD` a line for each open item, its title over its due (`DUE FRI 29 NOV 9:00` on the clock on screen), or `DUE FRI 29 NOV` for a date alone, which Hermes writes as midnight UTC; an item without a due has no subtitle. The bar shows `TO DO` over the request's state, `LISTENING 0:03`, `TRANSCRIBING` or `ADDING`; else `ADDED: TITLE` for a few seconds (4 s) after Hermes added one; else why the list did not come; else `LOADING` while it is fetched; else the count (`4 OPEN`, `1 OPEN`, `NONE OPEN`). The wheel scrolls.
+- **Fetching.** Opening the list fetches it, and so does each add and each minute while the list shows (`todo::REFRESH_EVERY`, 60 s). The last list fetched is kept in `.r1metal/todo/items` ([Storage](../firmware/storage.md#layout)), under the safe's key, so it shows at once and offline, the bar saying `LOADING` meanwhile; a fetch that fails leaves it and shows why.
+- **Adding.** A hold on the list for 382 ms (`HOLD_TO_TALK_NS`), wherever the selection stands, records from the press for the To Do and not for the robot (`Ui::talk_screen`), as a hold on the rundowns' list does: the selection goes to `ADD`, which reads `WHAT YOU SAY` with the microphone's level on it, and letting go sends what was said. A click on `ADD` records until the next click, which sends. The speech model writes it down, and the words go to Hermes as a turn in the To Do's own session ([Chat](chat.md#the-to-do-session)). An answer that begins `ADDED:` shows its title in the bar, the robot nods, and the list is fetched anew; any other answer is Hermes asking or failing: it shows as `HERMES ASKS` and is read aloud as the conversation reads a reply, and the next hold answers it in the same session. The line goes once an answer begins `ADDED:`. Leaving the list, by a swipe, the ring's window or sleep, drops a recording (`Ui::leave_request_list`, `Ui::let_go_request`).
+- **Ticking.** A click on an item arms it: its subtitle becomes `CLICK AGAIN: DONE`. A second click on it completes it by its id on Hermes, the item leaves the list at once, the robot nods, and the list is fetched anew; a `404` fetches it again too. Turning the wheel away or leaving the list disarms it.
 
 ## The robot's memory
 

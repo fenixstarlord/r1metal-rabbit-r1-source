@@ -716,7 +716,9 @@ impl Ui {
         match (entered, self.screen) {
             (Some(own @ (Screen::Chat | Screen::Pokedex | Screen::Web | Screen::Conversation)), _) => Some(own),
             _ if !self.holds_to_talk(entered) => None,
-            (_, Some(shown @ (Screen::Pokedex | Screen::Web | Screen::Bell | Screen::Rundowns))) => Some(shown),
+            (_, Some(shown @ (Screen::Pokedex | Screen::Web | Screen::Bell | Screen::Rundowns | Screen::ToDo))) => {
+                Some(shown)
+            }
             _ => Some(Screen::Chat),
         }
     }
@@ -727,7 +729,7 @@ impl Ui {
             Screen::Pokedex => !self.pokedex.is_typing,
             Screen::Web => !self.web.is_typing,
             Screen::Conversation => !self.signal.is_typing,
-            Screen::Bell | Screen::Rundowns => true,
+            Screen::Bell | Screen::Rundowns | Screen::ToDo => true,
             _ => !self.chat.is_muted,
         }
     }

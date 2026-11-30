@@ -92,7 +92,7 @@ impl core::fmt::Display for Profile {
 }
 
 // The path of a request under the profile's prefix.
-fn to_profile_path(profile: Profile, suffix: &str) -> String {
+pub(super) fn to_profile_path(profile: Profile, suffix: &str) -> String {
     format!("/p/{}{suffix}", profile.as_str())
 }
 
@@ -415,7 +415,7 @@ fn read_created(status: u16, body: &[u8], title: &str) -> Result<Kept, String> {
 }
 
 // Target::parse takes only TLS, and the tunnel is the one way plain HTTP goes.
-fn to_request(address: SocketAddrV4, path: &str, key: Option<&str>) -> Option<Vec<u8>> {
+pub(super) fn to_request(address: SocketAddrV4, path: &str, key: Option<&str>) -> Option<Vec<u8>> {
     let target = service::to_target(address, path);
     let bearer = key.map(to_bearer);
     let mut headers = vec![("User-Agent", USER_AGENT), ("Accept", JSON), ("Connection", CLOSE)];
@@ -423,7 +423,7 @@ fn to_request(address: SocketAddrV4, path: &str, key: Option<&str>) -> Option<Ve
     write_request(GET, &target, &headers, &[])
 }
 
-fn to_post(address: SocketAddrV4, path: &str, key: &str, accept: &str, body: &[u8]) -> Option<Vec<u8>> {
+pub(super) fn to_post(address: SocketAddrV4, path: &str, key: &str, accept: &str, body: &[u8]) -> Option<Vec<u8>> {
     let target = service::to_target(address, path);
     let bearer = to_bearer(key);
     let headers =

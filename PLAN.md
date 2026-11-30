@@ -298,8 +298,13 @@ fails:
    an `r1-todo` plugin whose routes on the API server, behind the profile's key, list the `Work` list's open
    items as JSON and complete one by its id, with no model in between. The agent reports the routes' exact
    paths and the JSON's fields.
+   Done 2026-11-29 by the owner's other agent, live behind the `post-assistant` key: `GET
+   /p/post-assistant/v1/r1-todo` answers `{"items": [{"id", "title", "due", "created"}, ...]}`, the `Work`
+   list's open items sorted by due (none last) then created, `due` and `created` ISO 8601 in UTC or `null`;
+   `POST /p/post-assistant/v1/r1-todo/complete` with `{"id": "..."}` answers `{"completed": "<id>"}`, and
+   `404` for an id that is unknown or outside `Work`.
 2. From the R1's console, through the Hermes tunnel: the list read, an item completed, a `[R1 To Do]` turn
-   answered `ADDED`.
+   answered `ADDED`. Built as `todo`, `todo add WORDS` and `todo done ID`; not yet run on the R1.
 3. The part and the app: adding is a Hermes turn in a session of its own (not the conversation's), the
    list and the ticking are the plugin's routes; every decision in `funcore`.
 Check: a to-do said on the R1 appears in Reminders on the owner's phone, one added on the phone shows on

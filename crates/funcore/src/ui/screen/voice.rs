@@ -185,15 +185,17 @@ impl<C> RequestLine<C> {
 pub(in crate::ui) enum RequestList {
     Bell,
     Rundowns,
+    ToDo,
 }
 
 impl RequestList {
-    pub(in crate::ui) const ALL: [RequestList; 2] = [RequestList::Bell, RequestList::Rundowns];
+    pub(in crate::ui) const ALL: [RequestList; 3] = [RequestList::Bell, RequestList::Rundowns, RequestList::ToDo];
 
     pub(super) const fn of(screen: Screen) -> Option<RequestList> {
         match screen {
             Screen::Bell => Some(RequestList::Bell),
             Screen::Rundowns => Some(RequestList::Rundowns),
+            Screen::ToDo => Some(RequestList::ToDo),
             _ => None,
         }
     }
@@ -202,6 +204,7 @@ impl RequestList {
         match self {
             RequestList::Bell => List::Bell,
             RequestList::Rundowns => List::Rundowns,
+            RequestList::ToDo => List::ToDo,
         }
     }
 
@@ -209,6 +212,7 @@ impl RequestList {
         match self {
             RequestList::Bell => VoiceId::Bell,
             RequestList::Rundowns => VoiceId::Rundowns,
+            RequestList::ToDo => VoiceId::ToDo,
         }
     }
 }
@@ -222,11 +226,19 @@ pub(super) enum VoiceId {
     Web,
     Bell,
     Rundowns,
+    ToDo,
 }
 
 impl VoiceId {
-    const ALL: [VoiceId; 6] =
-        [VoiceId::Chat, VoiceId::Pokedex, VoiceId::Signal, VoiceId::Web, VoiceId::Bell, VoiceId::Rundowns];
+    const ALL: [VoiceId; 7] = [
+        VoiceId::Chat,
+        VoiceId::Pokedex,
+        VoiceId::Signal,
+        VoiceId::Web,
+        VoiceId::Bell,
+        VoiceId::Rundowns,
+        VoiceId::ToDo,
+    ];
 }
 
 impl Ui {
@@ -238,6 +250,7 @@ impl Ui {
             VoiceId::Web => &self.web.voice,
             VoiceId::Bell => &self.bells.request.voice,
             VoiceId::Rundowns => &self.rundowns.request.voice,
+            VoiceId::ToDo => &self.todo.request.voice,
         }
     }
 
@@ -249,6 +262,7 @@ impl Ui {
             VoiceId::Web => &mut self.web.voice,
             VoiceId::Bell => &mut self.bells.request.voice,
             VoiceId::Rundowns => &mut self.rundowns.request.voice,
+            VoiceId::ToDo => &mut self.todo.request.voice,
         }
     }
 
@@ -261,10 +275,11 @@ impl Ui {
             VoiceId::Web => self.does_web_show(),
             VoiceId::Bell => self.does_bell_list_show(),
             VoiceId::Rundowns => self.does_rundown_list_show(),
+            VoiceId::ToDo => self.does_todo_show(),
         }
     }
 
-    pub(crate) fn voices(&self) -> [(&Voice, bool); 6] {
+    pub(crate) fn voices(&self) -> [(&Voice, bool); 7] {
         VoiceId::ALL.map(|id| (self.voice(id), self.does_voice_show(id)))
     }
 
@@ -291,12 +306,20 @@ impl Ui {
                 let standing = self.rundowns_standing();
                 self.rundowns.request.overhear(standing);
             }
+            RequestList::ToDo => {
+                let standing = self.todo_standing();
+                self.todo.request.overhear(standing);
+            }
         }
     }
 
     // The list stands on its first line, which takes what is said from now on.
     pub(super) fn press_request(&mut self, list: RequestList) {
-        self.grid_of_mut(list.list()).choose(0);
+        let first = match list {
+            RequestList::ToDo => self.todo.add_line(),
+            RequestList::Bell | RequestList::Rundowns => 0,
+        };
+        self.grid_of_mut(list.list()).choose(first);
         match list {
             RequestList::Bell => {
                 let standing = self.bell_standing();
@@ -305,6 +328,10 @@ impl Ui {
             RequestList::Rundowns => {
                 let standing = self.rundowns_standing();
                 self.rundowns.request.press(standing);
+            }
+            RequestList::ToDo => {
+                let standing = self.todo_standing();
+                self.todo.request.press(standing);
             }
         }
         self.deal_lines(list.list(), |_| true);
@@ -315,6 +342,7 @@ impl Ui {
         match list {
             RequestList::Bell => self.bells.request.release(),
             RequestList::Rundowns => self.rundowns.request.release(),
+            RequestList::ToDo => self.todo.request.release(),
         }
     }
 
@@ -322,6 +350,7 @@ impl Ui {
         match list {
             RequestList::Bell => self.bells.request.drop_press(),
             RequestList::Rundowns => self.rundowns.request.drop_press(),
+            RequestList::ToDo => self.todo.request.drop_press(),
         }
     }
 
@@ -335,6 +364,7 @@ impl Ui {
         match list {
             RequestList::Bell => self.bells.request.let_go(),
             RequestList::Rundowns => self.rundowns.request.let_go(),
+            RequestList::ToDo => self.todo.request.let_go(),
         }
     }
 

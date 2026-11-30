@@ -34,6 +34,7 @@ pub(crate) enum List {
     Memo,
     Signal,
     Sessions,
+    ToDo,
     Calls,
     CallChoice,
     Call,
@@ -49,7 +50,7 @@ pub(crate) enum List {
 }
 
 impl List {
-    pub(in crate::ui) const SCREENS: [List; 24] = [
+    pub(in crate::ui) const SCREENS: [List; 25] = [
         List::Networks,
         List::Known,
         List::Cost,
@@ -63,6 +64,7 @@ impl List {
         List::Memo,
         List::Signal,
         List::Sessions,
+        List::ToDo,
         List::Calls,
         List::CallChoice,
         List::Call,
@@ -91,6 +93,7 @@ impl List {
             Screen::Memo => List::Memo,
             Screen::Signal => List::Signal,
             Screen::Sessions => List::Sessions,
+            Screen::ToDo => List::ToDo,
             Screen::Calls => List::Calls,
             Screen::CallChoice => List::CallChoice,
             Screen::Bell => List::Bell,
@@ -151,6 +154,7 @@ impl Ui {
             List::Memo => &self.memos.sheet,
             List::Signal => &self.signal.grid,
             List::Sessions => &self.sessions.list,
+            List::ToDo => &self.todo.list,
             List::Calls => &self.calls.grid,
             List::CallChoice => &self.calls.choice,
             List::Call => &self.calls.lines,
@@ -181,6 +185,7 @@ impl Ui {
             List::Memo => &mut self.memos.sheet,
             List::Signal => &mut self.signal.grid,
             List::Sessions => &mut self.sessions.list,
+            List::ToDo => &mut self.todo.list,
             List::Calls => &mut self.calls.grid,
             List::CallChoice => &mut self.calls.choice,
             List::Call => &mut self.calls.lines,
@@ -211,6 +216,7 @@ impl Ui {
             List::Memo => self.sheet_item(index),
             List::Signal => self.signal_item(index),
             List::Sessions => self.session_item(index),
+            List::ToDo => self.todo_item(index),
             List::Calls => self.calls_item(index),
             List::CallChoice => self.choice_item(index),
             List::Call => self.call_item(index),
@@ -250,6 +256,7 @@ impl Ui {
             | List::Memo
             | List::Signal
             | List::Sessions
+            | List::ToDo
             | List::Calls
             | List::CallChoice
             | List::Call

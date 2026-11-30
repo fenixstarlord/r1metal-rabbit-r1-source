@@ -45,6 +45,7 @@ pub mod shelf;
 pub mod signal;
 pub mod speakr;
 pub mod tally;
+pub mod todo;
 pub mod translator;
 pub mod tunnel;
 pub mod uses;

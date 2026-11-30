@@ -165,6 +165,7 @@ pub struct Ui {
     translator: screen::talk::Translator,
     chat: screen::chat::Chat,
     sessions: screen::sessions::Sessions,
+    todo: screen::todo::Todo,
     pokedex: screen::voice::PageScreen,
     web: screen::voice::PageScreen,
     signal: screen::signal::Signal,
@@ -309,6 +310,7 @@ impl Ui {
             translator: screen::talk::Translator::new(),
             chat: screen::chat::Chat::new(chat_keys),
             sessions: screen::sessions::Sessions::new(),
+            todo: screen::todo::Todo::new(),
             pokedex: screen::voice::PageScreen::new(pokedex_keys),
             web: screen::voice::PageScreen::new(web_keys),
             signal: screen::signal::Signal::new(signal_keys),
@@ -670,6 +672,7 @@ impl Ui {
             click,
             self.bell_due(),
             self.call_due(),
+            self.todo_added_due(),
         ];
         due.into_iter().chain(seconds).chain(voices).flatten().min()
     }
@@ -770,6 +773,7 @@ impl Ui {
     }
 
     fn leave_screen(&mut self) {
+        self.todo.armed = None;
         self.leave_shown();
         self.leave_chat();
         self.leave_pokedex();

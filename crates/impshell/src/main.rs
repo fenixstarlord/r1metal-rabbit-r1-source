@@ -40,6 +40,7 @@ mod storage;
 mod sync;
 mod sys;
 mod timekeeper;
+mod todo;
 mod translator;
 mod tunnel;
 mod usb;

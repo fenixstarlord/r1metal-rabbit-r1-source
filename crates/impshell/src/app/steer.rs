@@ -125,7 +125,7 @@ impl App {
         self.parts.storage.ask_safe(self.ui.safe_request());
         self.steer_keys();
         let home = (self.ui.does_home_show(), day_number(clock::local()));
-        self.steer_requests(home);
+        self.steer_requests(home, now);
         self.steer_bell();
         self.cycle.note_change(self.ui.update_memo_work(now));
         if let Some(words) = self.scene_words.change(self.ui.scene().to_words()) {
@@ -182,7 +182,7 @@ impl App {
         }
     }
 
-    fn steer_requests(&mut self, home: (bool, u64)) {
+    fn steer_requests(&mut self, home: (bool, u64), now: u64) {
         // Wanted before it is asked, so that a request is taken with the shelf the same pass shows.
         self.parts.memos.want(self.ui.shelf(), self.ui.file_changes(), home);
         let requests = self.ui.take_memo_requests();
@@ -225,6 +225,14 @@ impl App {
         let bids = self.ui.take_rundown_bids();
         if !bids.is_empty() {
             self.parts.curator.ask(bids);
+        }
+        self.parts.todo.want(self.ui.is_awake());
+        if let Some(chore) = self.host.requests.todo.take() {
+            self.parts.todo.ask(vec![Bid::Job(chore)]);
+        }
+        let bids = self.ui.take_todo_bids(now);
+        if !bids.is_empty() {
+            self.parts.todo.ask(bids);
         }
         let settings = self.ui.settings();
         let (period, limits) = (settings.signal_wake, (Limits::from(&settings), !settings.is_text_only));

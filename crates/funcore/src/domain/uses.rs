@@ -43,6 +43,7 @@ impl Use {
                 Destination::Translations => "translator",
                 Destination::News => "news",
                 Destination::Rundowns => "rundowns",
+                Destination::ToDo => "todo",
                 Destination::Web => "web",
                 Destination::Signal => SIGNAL_USE,
                 Destination::Calls => CALLS_USE,

@@ -38,6 +38,7 @@ use crate::sys::devnodes;
 use crate::sys::uevent::Monitor;
 use crate::sys::{self, Epoll};
 use crate::timekeeper::Timing;
+use crate::todo::Todo as TodoPart;
 use crate::translator::Translator;
 use crate::tunnel::Tunnel;
 use crate::usb::drive::Drive;
@@ -49,7 +50,7 @@ use r1_funcore::domain::app::cycle::Cycle;
 use r1_funcore::domain::app::light::Light;
 use r1_funcore::domain::app::{self, Boost};
 use r1_funcore::domain::camera::CallPicture;
-use r1_funcore::domain::{device, magic, news, place, router, service, tunnel, uses};
+use r1_funcore::domain::{device, magic, news, place, router, service, todo, tunnel, uses};
 use r1_funcore::gfx::panel::to_shape;
 use r1_funcore::gfx::refresh::REFRESH_NS;
 use r1_funcore::hw::power::alarm::Reason;
@@ -153,7 +154,7 @@ impl App {
         let editor = require(&mut epoll, Epoll::add, Source::Editor, editor, Editor::fd);
         let reader = require(&mut epoll, Epoll::add, Source::Aloud, Reader::start(account.clone()), Reader::fd);
         let chat_scope = storage.within(&[CHAT, CHAT_PRIVATE, NOTES, TALKS, NEWS, place::DIRECTORY]);
-        let chat = Chat::start(chat_scope, account.clone(), hermes);
+        let chat = Chat::start(chat_scope, account.clone(), hermes.clone());
         let chat = require(&mut epoll, Epoll::add, Source::Chat, chat, Chat::fd);
         let pokedex = Pokedex::start(account.clone(), online.clone(), format, ui.artwork_side());
         let pokedex = require(&mut epoll, Epoll::add, Source::Pokedex, pokedex, Pokedex::fd);
@@ -162,6 +163,13 @@ impl App {
         let setter = require(&mut epoll, Epoll::add, Source::Setter, Setter::start(account.clone()), Setter::fd);
         let curator = Curator::start(account.clone(), storage.within(&[place::DIRECTORY]));
         let curator = require(&mut epoll, Epoll::add, Source::Curator, curator, Curator::fd);
+        let todo = TodoPart::start(
+            storage.within(&[todo::DIRECTORY, place::DIRECTORY]),
+            hermes.clone(),
+            online.clone(),
+            account.clone(),
+        );
+        let todo = require(&mut epoll, Epoll::add, Source::Todo, todo, TodoPart::fd);
         let signal_scope = storage.within(&[signal::device::DIRECTORY, PICTURES, VIDEOS, NOTES]);
         let signal = Signal::start(signal_scope, online.clone(), account.clone(), (keeper.uses(), format));
         let signal = require(&mut epoll, Epoll::add, Source::Signal, signal, Signal::fd);
@@ -232,6 +240,7 @@ impl App {
                 web,
                 setter,
                 curator,
+                todo,
                 signal,
                 drafts,
                 calls,

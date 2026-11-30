@@ -31,6 +31,7 @@ pub(super) mod sleep;
 pub(super) mod talk;
 mod tally;
 pub(super) mod themes;
+pub(super) mod todo;
 pub(super) mod tree;
 pub(super) mod typing;
 pub(super) mod voice;
@@ -51,7 +52,7 @@ use crate::gfx::store::Store;
 use bar::BarWords;
 use typing::KeyboardId;
 
-pub(super) const ICONS: [&[&str]; 12] = [
+pub(super) const ICONS: [&[&str]; 13] = [
     &cost::ICONS,
     &power::ICONS,
     &memos::ICONS,
@@ -62,6 +63,7 @@ pub(super) const ICONS: [&[&str]; 12] = [
     &BELL_ICONS,
     &bell::ICONS,
     &rundowns::ICONS,
+    &todo::ICONS,
     &levels::ICONS,
     &textroom::ICONS,
 ];
@@ -84,6 +86,7 @@ pub(super) enum Screen {
     Talk,
     Chat,
     Sessions,
+    ToDo,
     Pokedex,
     Web,
     Link,

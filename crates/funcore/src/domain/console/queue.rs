@@ -6,6 +6,7 @@ use crate::hw::power::Power;
 use crate::storage::safe::Refusal;
 use alloc::collections::VecDeque;
 use alloc::string::String;
+use alloc::vec::Vec;
 
 /// The waiting lines, whether a verb is in progress, whether the port hung up during it, and the first way down asked for.
 #[derive(Default)]
@@ -81,6 +82,23 @@ impl Queue {
                 }
                 Err(reason) => {
                     reply.err(reason);
+                }
+            }
+            reply
+        })
+    }
+
+    /// The answer to a verb that tells a line per item, each as data and the answer's end, or its refusal; none where the port hung up meanwhile.
+    pub fn take_lines_answer(&mut self, outcome: &Result<Vec<String>, String>) -> Option<Reply> {
+        self.take_answer().then(|| {
+            let mut reply = Reply::default();
+            match outcome {
+                Ok(lines) => {
+                    lines.iter().for_each(|line| reply.data(line));
+                    let _ = reply.ok();
+                }
+                Err(reason) => {
+                    let _ = reply.err(reason);
                 }
             }
             reply

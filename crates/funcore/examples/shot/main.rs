@@ -20,6 +20,7 @@ use r1_funcore::domain::cost::{Figure, to_figures};
 use r1_funcore::domain::device::{self, Part};
 use r1_funcore::domain::dialogue::Turn;
 use r1_funcore::domain::gallery::{Kind, Label, Stamp, Thumbnail};
+use r1_funcore::domain::hermes::Report as HermesReport;
 use r1_funcore::domain::magic::{Progress, Stage};
 use r1_funcore::domain::memos::state::Report as NotesReport;
 use r1_funcore::domain::memos::{Memo, Request};
@@ -38,6 +39,7 @@ use r1_funcore::domain::shelf::Shelf;
 use r1_funcore::domain::signal::list::{CallRow, Contactable, ConversationView, Summary};
 use r1_funcore::domain::signal::state::{LinkStatus, LinkStep, Report as SignalReport, SignalView, ThreadStatus};
 use r1_funcore::domain::tally::Tally;
+use r1_funcore::domain::todo::{Item as TodoItem, Report as TodoReport};
 use r1_funcore::domain::voice::Phase;
 use r1_funcore::domain::web::Page;
 use r1_funcore::gfx::icon::{Icon, Point};
@@ -194,7 +196,7 @@ const CAMERA_FAILED: &str = "call video camera failed";
 // A call's ending and a note show for a second: what is rendered of them stands half of that.
 const ENDING_FRAMES: u64 = NANOS_PER_SECOND / 2 / FRAME_NS;
 
-const SCREENS: [(&str, &[Step]); 103] = [
+const SCREENS: [(&str, &[Step]); 106] = [
     ("home", &[]),
     ("home alarm", &[]),
     ("home alarm offline", &[]),
@@ -210,6 +212,9 @@ const SCREENS: [(&str, &[Step]); 103] = [
     ("rundown", &[TO_RUNDOWNS[0], TO_RUNDOWNS[1], TO_RUNDOWNS[2], TO_RUNDOWNS[3], Lines(3)]),
     (RUNDOWN_DELETION, &TO_RUNDOWNS),
     ("settings", &[Open("SETTINGS")]),
+    ("todo", &[Open("TO DO")]),
+    ("todo listening", &[Open("TO DO")]),
+    ("todo asks", &[Open("TO DO")]),
     ("notes", &[Open("SPEAKR")]),
     ("note", &[Open("SPEAKR"), Lines(3)]),
     ("note summary", &[Open("SPEAKR"), Lines(1)]),
@@ -1274,6 +1279,9 @@ fn listen(ui: &mut Ui, name: &str, now: u64) {
         "rundowns listening" => {
             ui.take_rundowns_report(RundownsReport { phase: Phase::Listening, changes: Vec::new() }, now);
         }
+        "todo listening" => {
+            ui.take_todo_report(TodoReport { phase: Phase::Listening, ..TodoReport::default() }, now);
+        }
         TRANSLATOR => {}
         _ => drop(ui.set_pokedex(Phase::Listening, None, now)),
     }
@@ -1317,6 +1325,29 @@ fn themes(folder: &str) {
             }
             if name == "home mobile" {
                 ui.set_link(Some(Way::Cell));
+            }
+            if name.starts_with("todo") {
+                ui.set_settings(Settings { hermes_service: Some("10.2.0.5:8642".parse().unwrap()), ..ui.settings() });
+                ui.take_hermes_report(&HermesReport::from_keep(Ok(())));
+                let items = vec![
+                    TodoItem {
+                        id: String::from("546A5E4E"),
+                        title: String::from("Egg Baby, close the workflow decisions"),
+                        due: None,
+                    },
+                    TodoItem {
+                        id: String::from("9D2F7B11"),
+                        title: String::from("Call the plumber"),
+                        due: Some(SAMPLE_TIME + 3600),
+                    },
+                    TodoItem {
+                        id: String::from("1B8C3A44"),
+                        title: String::from("Book the ferry"),
+                        due: Some(SAMPLE_TIME + 86_400),
+                    },
+                ];
+                let ask = (name == "todo asks").then(|| String::from("Which plumber?"));
+                ui.take_todo_report(TodoReport { items: Some(items), ask, ..TodoReport::default() }, 0);
             }
             if name.starts_with(RUNDOWNS_NAME) || name == FEATURES_NEWS {
                 ui.recall_rundowns(Topics::parse(RUNDOWNS));
@@ -1411,6 +1442,10 @@ fn themes(folder: &str) {
                 entries.insert(1, photo);
                 ui.set_chat_day(NEWS_DAY, entries);
                 ui.attach_chat_photo(Shot { jpeg: vec![0; 16] });
+                settle(&mut ui, &mut now);
+            }
+            if name == "todo" || name == "todo asks" {
+                ui.take_todo_report(TodoReport::default(), now);
                 settle(&mut ui, &mut now);
             }
             if name.ends_with(LISTENING) || name == TRANSLATOR {

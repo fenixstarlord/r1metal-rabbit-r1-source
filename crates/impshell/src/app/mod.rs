@@ -42,6 +42,7 @@ use crate::storage::{Storage, slots};
 use crate::sys::uevent::Monitor;
 use crate::sys::{self, Epoll, klog};
 use crate::timekeeper::Timing;
+use crate::todo::Todo as TodoPart;
 use crate::translator::Translator;
 use crate::tunnel::Tunnel;
 use crate::usb::drive::Drive;
@@ -86,7 +87,7 @@ sources! {
     Console, Uevent, Battery, Storage, Camera, Tilt, Gallery, Settings, Radio, Magic, Cost, Time, Logs, Suspend, Memos,
     Scribe, Talk, Editor, Aloud, Rundown, #[cfg(feature = "debug-shell")] Shell, About, Frames, Chat, Keys,
     Pokedex, Signal, Drafts, Bell, Cell, Microphone, Web, Setter, Curator, Router, Tunnel, SpeakrTunnel, Hermes,
-    Speakr, Calls,
+    Speakr, Calls, Todo,
 }
 
 fn mark_slot(cmdline: &str) -> bool {
@@ -162,6 +163,7 @@ struct Parts {
     web: Web,
     setter: Setter,
     curator: Curator,
+    todo: TodoPart,
     signal: Signal,
     drafts: Drafts,
     calls: Calls,
@@ -195,6 +197,7 @@ impl Parts {
             self.web.is_off(),
             self.setter.is_off(),
             self.curator.is_off(),
+            self.todo.is_off(),
             self.signal.is_off(),
             self.drafts.is_off(),
             self.calls.is_off(),

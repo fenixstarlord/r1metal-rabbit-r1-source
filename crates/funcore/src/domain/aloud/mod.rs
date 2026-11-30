@@ -58,6 +58,8 @@ pub enum ReadingSource {
     Signal,
     // The page the browser shows.
     Web,
+    // Hermes's question on the To Do list.
+    Todo,
 }
 
 impl ReadingSource {
@@ -79,6 +81,7 @@ impl ReadingSource {
             ReadingSource::Text(Shelf::Facts | Shelf::Days) | ReadingSource::Reply => Kind::Chat,
             ReadingSource::Signal => Kind::SignalReading,
             ReadingSource::Web => Kind::WebReading,
+            ReadingSource::Todo => Kind::Chat,
         }
     }
 }
@@ -96,6 +99,7 @@ mod tests {
             (ReadingSource::Reply, Kind::Chat),
             (ReadingSource::Signal, Kind::SignalReading),
             (ReadingSource::Web, Kind::WebReading),
+            (ReadingSource::Todo, Kind::Chat),
         ];
         for (source, kind) in table {
             assert_eq!(source.ledger_kind(), kind);

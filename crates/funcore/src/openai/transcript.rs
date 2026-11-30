@@ -39,6 +39,8 @@ pub enum Subject {
     BellRequest,
     // A request said for the rundowns.
     RundownsRequest,
+    // A to-do said for the To Do list.
+    Todo,
 }
 
 impl Subject {
@@ -51,6 +53,7 @@ impl Subject {
             Subject::WebRequest => "a request said to the browser",
             Subject::BellRequest => "a request said to the bell",
             Subject::RundownsRequest => "a request said for the rundowns",
+            Subject::Todo => "a to-do said",
         }
     }
 
@@ -64,6 +67,7 @@ impl Subject {
             Subject::WebRequest => Entry::work(Kind::Web),
             Subject::BellRequest => Entry::work(Kind::Bell),
             Subject::RundownsRequest => Entry::work(Kind::Rundown),
+            Subject::Todo => Entry::work(Kind::Chat),
         };
         ledger.add(year, month, entry, micros);
     }
@@ -291,7 +295,7 @@ mod tests {
     #[test]
     fn subjects() {
         let transcript = Transcript { words: "Wie wird".into(), seconds: Some(4) };
-        let names = [Subject::Conversation, Subject::Note, Subject::Message, Subject::PokedexName]
+        let names = [Subject::Conversation, Subject::Note, Subject::Message, Subject::PokedexName, Subject::Todo]
             .map(|subject| transcript.to_log_line(900, subject, 120, 4));
         assert_eq!(
             names,
@@ -300,6 +304,7 @@ mod tests {
                 "openai: 900 bytes of sound written down as 8 characters in 120 ms, 4 s paid for",
                 "openai: 900 bytes of a message said written down as 8 characters in 120 ms, 4 s paid for",
                 "openai: 900 bytes of a name said to the Pokédex written down as 8 characters in 120 ms, 4 s paid for",
+                "openai: 900 bytes of a to-do said written down as 8 characters in 120 ms, 4 s paid for",
             ]
         );
         let booked = |subject: Subject, kind: Kind| {
@@ -319,6 +324,11 @@ mod tests {
         );
         assert_eq!(booked(Subject::Message, Kind::Dictation), (Paid { count: 1, micros: 300 }, 0));
         assert_eq!(booked(Subject::PokedexName, Kind::Pokedex), (Paid { count: 1, micros: 300 }, 0));
+        assert_eq!(
+            booked(Subject::Todo, Kind::Chat),
+            (Paid { count: 0, micros: 300 }, 0),
+            "a to-do's words add to the conversation's cost and count no turn"
+        );
         assert_eq!(
             [
                 booked(Subject::WebRequest, Kind::Web),

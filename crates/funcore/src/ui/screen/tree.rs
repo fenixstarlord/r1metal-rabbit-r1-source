@@ -159,6 +159,7 @@ const VIDEO: Node = screen(scene::VIDEO, icon!("videocam"), Destination::VideoCa
 const PICTURES: Node = screen(scene::PICTURES, icon!("image"), Destination::Pictures);
 const VIDEOS: Node = screen(scene::VIDEOS, icon!("movie"), Destination::Videos);
 const SPEAKR: Node = screen(scene::SPEAKR, icon!("interpreter_mode"), Destination::Notes);
+const TO_DO: Node = Node { presence: Presence::Hermes, ..screen(scene::TO_DO, icon!("checklist"), Destination::ToDo) };
 const TRANSLATOR: Node = screen(scene::TRANSLATOR, TRANSLATE_ICON, Destination::Translations);
 const NEWS: Node = screen(scene::NEWS, NEWS_ICON, Destination::News);
 const WEB: Node = screen(scene::WEB, WEB_ICON, Destination::Web);
@@ -274,10 +275,11 @@ const SETTINGS: [Node; 15] = [
 ];
 const CAMERA: Node = menu(Menu::Camera, CAMERA_ICON, &[PHOTO, VIDEO, PICTURES, VIDEOS]);
 
-pub(in crate::ui) const TREE: [Node; 12] = [
+pub(in crate::ui) const TREE: [Node; 13] = [
     CHAT,
     SESSIONS,
     SPEAKR,
+    TO_DO,
     SIGNAL,
     CALLS,
     CAMERA,
@@ -700,6 +702,7 @@ impl Ui {
             Destination::Signal => self.open_signal(),
             Destination::Calls => self.open_calls(),
             Destination::Sessions => self.open_sessions(),
+            Destination::ToDo => self.open_todo(),
             Destination::Pokedex => self.open_pokedex(),
             Destination::Wifi => self.open_networks(),
             Destination::Brightness => self.open_brightness(),
@@ -776,6 +779,10 @@ impl Ui {
     }
 
     pub(in crate::ui) fn close_screen(&mut self) {
+        self.todo.armed = None;
+        if self.screen == Some(Screen::ToDo) {
+            self.let_go_request(super::voice::RequestList::ToDo);
+        }
         self.screen = None;
         self.end_debug();
         self.recolour();
@@ -926,6 +933,7 @@ impl Ui {
             }
             Destination::News if tally.has_edition => text.push_str(TODAYS_READY),
             Destination::Rundowns => self.write_rundowns_word(text),
+            Destination::ToDo => self.write_todo_word(text),
             Destination::Pokedex => text.push_str(self.pokedex_word()),
             Destination::Web => text.push_str(self.web_word()),
             Destination::Signal => self.write_signal_word(text),
@@ -955,6 +963,17 @@ mod tests {
     fn speakr_takes_the_notes_place() {
         assert_eq!(place(scene::SPEAKR), place(scene::SESSIONS) + 1, "SPEAKR stands right after SESSIONS");
         assert!(matches!(TREE[place(scene::SPEAKR)].content, Content::Action(Use::Open(Destination::Notes))));
+    }
+
+    #[test]
+    fn to_do_stands_after_speakr() {
+        assert_eq!(place(scene::TO_DO), place(scene::SPEAKR) + 1, "TO DO stands right after SPEAKR");
+        assert!(matches!(TREE[place(scene::TO_DO)].content, Content::Action(Use::Open(Destination::ToDo))));
+        assert_eq!(
+            TREE[place(scene::TO_DO)].presence,
+            Presence::Hermes,
+            "shown while a Hermes address and key are kept"
+        );
     }
 
     #[test]

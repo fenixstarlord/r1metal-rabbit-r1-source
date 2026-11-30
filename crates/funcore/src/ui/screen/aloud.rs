@@ -62,7 +62,7 @@ impl Ui {
             is_held: false,
             words: Some(Words::Arrived(passages)),
         });
-        text.or(reply).or(signal)
+        text.or(reply).or(signal).or(self.todo_reading_request())
     }
 
     pub(super) fn touch_aloud(&mut self) {

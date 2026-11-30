@@ -46,6 +46,7 @@ impl App {
         self.cycle.note_change(self.ui.fade(now));
         let action = self.ui.tick(now);
         self.act(action, now, pass);
+        self.cycle.note_change(self.ui.tick_todo(now));
         if let Some(is_dark) = self.light.set_dark(self.ui.is_awake(), self.ui.is_dark()) {
             log!("{}", to_dark_line(is_dark));
             self.set_screen(!is_dark);

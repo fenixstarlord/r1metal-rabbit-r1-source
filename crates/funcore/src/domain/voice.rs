@@ -316,6 +316,11 @@ impl<J: Job> Voice<J> {
         self.inputs.push_back(input);
     }
 
+    /// Pushes an input the job's own state made, which waits its turn as a recording's words do.
+    pub fn take_input(&mut self, input: J::Input) {
+        self.put(input);
+    }
+
     pub fn has_inputs(&self) -> bool {
         !self.inputs.is_empty()
     }

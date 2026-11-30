@@ -281,7 +281,7 @@ fn safe_salt_stable() {
 #[test]
 fn file_paths_stable() {
     use crate::cell;
-    use crate::domain::{chat, flash, hermes, magic, news, router, service, settings, tunnel};
+    use crate::domain::{chat, flash, hermes, magic, news, router, service, settings, todo, tunnel};
     use crate::hw::power::usage;
     use crate::net::wireguard;
     use crate::storage::{CHAT, CHAT_DAYS, CHAT_PHOTOS, CHAT_PRIVATE, CHAT_TALK, INTERFACE};
@@ -325,6 +325,8 @@ fn file_paths_stable() {
         (tunnel::DIRECTORY, tunnel::Name::Speakr.to_file_name(), ".r1metal/tunnel/speakr"),
         (service::directory(tunnel::Name::Hermes), service::secret_file(tunnel::Name::Hermes), ".r1metal/hermes/key"),
         (service::directory(tunnel::Name::Hermes), hermes::SESSION_FILE, ".r1metal/hermes/session"),
+        (service::directory(tunnel::Name::Hermes), todo::SESSION_FILE, ".r1metal/hermes/todo-session"),
+        (todo::DIRECTORY, todo::ITEMS_FILE, ".r1metal/todo/items"),
         (service::directory(tunnel::Name::Speakr), service::secret_file(tunnel::Name::Speakr), ".r1metal/speakr/token"),
         (CHAT, chat::CORE_FILE, "chat/core.md"),
         (CHAT, chat::KNOWLEDGE_FILE, "chat/knowledge.md"),

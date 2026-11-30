@@ -401,6 +401,7 @@ impl Ui {
             Some(Screen::Grid(kind)) => self.view_item(kind),
             Some(Screen::Networks) => self.pick_network(),
             Some(Screen::Sessions) => self.pick_session(),
+            Some(Screen::ToDo) => self.pick_todo(now_ns),
             Some(Screen::Known) => self.act_on_known(now_ns),
             Some(Screen::Cost) => self.pick_cost(),
             Some(Screen::Spending) => self.pick_spending(),
@@ -448,6 +449,7 @@ impl Ui {
             Some(Screen::Memos) => self.wheel_memos(detents),
             Some(Screen::Memo) => self.wheel_memo(detents),
             Some(Screen::Rundown) => self.wheel_rundown(detents),
+            Some(Screen::ToDo) => self.wheel_todo(detents),
             Some(Screen::Key) => self.wheel_key(detents),
             Some(Screen::Link | Screen::Safe) => {}
             Some(Screen::Shown) => {}

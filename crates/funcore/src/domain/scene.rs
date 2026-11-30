@@ -15,6 +15,7 @@ pub(crate) const VIDEO: &str = "VIDEO";
 pub(crate) const PICTURES: &str = "PICTURES";
 pub(crate) const VIDEOS: &str = "VIDEOS";
 pub(crate) const SPEAKR: &str = "SPEAKR";
+pub(crate) const TO_DO: &str = "TO DO";
 pub(crate) const AUDIO_NOTE: &str = "AUDIO NOTE";
 pub(crate) const TRANSLATOR: &str = "TRANSLATOR";
 pub(crate) const NEWS: &str = "NEWS";
@@ -169,6 +170,7 @@ pub enum Scene {
     Talk,
     Chat { is_muted: bool },
     Sessions,
+    ToDo,
     Pokedex { is_typing: bool },
     Web { is_typing: bool },
     Link,
@@ -252,6 +254,7 @@ impl Scene {
             Scene::Talk => (TRANSLATOR, ""),
             Scene::Chat { is_muted } => (CHAT, if is_muted { MUTED } else { "" }),
             Scene::Sessions => (SESSIONS, ""),
+            Scene::ToDo => (TO_DO, ""),
             Scene::Pokedex { is_typing } => (POKEDEX, keys_word(is_typing)),
             Scene::Web { is_typing } => (WEB, keys_word(is_typing)),
             Scene::Link => (SIGNAL, "LINK"),
@@ -322,6 +325,7 @@ mod tests {
             (Scene::Chat { is_muted: false }, ("CHAT", "")),
             (Scene::Chat { is_muted: true }, ("CHAT", "MUTED")),
             (Scene::Sessions, ("SESSIONS", "")),
+            (Scene::ToDo, ("TO DO", "")),
             (Scene::Pokedex { is_typing: true }, ("POKEDEX", "KEYS")),
             (Scene::Web { is_typing: false }, ("WEB", "")),
             (Scene::Link, ("SIGNAL", "LINK")),

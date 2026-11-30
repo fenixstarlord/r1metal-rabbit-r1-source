@@ -18,7 +18,7 @@ use core::net::SocketAddrV4;
 use core::str::FromStr;
 
 /// The verbs of every firmware, as `r1 sh --help` names them.
-pub const VERBS: [&str; 21] = [
+pub const VERBS: [&str; 22] = [
     "ping",
     "reboot",
     "bootloader",
@@ -40,6 +40,7 @@ pub const VERBS: [&str; 21] = [
     "at",
     "hermes",
     "speakr",
+    "todo",
 ];
 /// The verbs of the debug shell.
 pub const SHELL_VERBS: [&str; 17] = [
@@ -140,6 +141,17 @@ pub enum DeviceTunnel {
     Forget(Name),
 }
 
+/// What `todo` asks or does.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub enum Todo {
+    /// The list, fetched now.
+    Show,
+    /// A to-do said, added by a Hermes turn.
+    Add(String),
+    /// An item by its id, completed.
+    Done(String),
+}
+
 /// What `speakr` asks or sets.
 #[derive(Clone, PartialEq, Eq)]
 pub enum Speakr {
@@ -194,6 +206,8 @@ pub enum Command {
     Hermes(Hermes),
     // The Speakr service's address, which the other device's tunnel reaches, its token, a check and an upload's status.
     Speakr(Speakr),
+    // The To Do list, fetched now, a to-do added or an item completed.
+    Todo(Todo),
     // Times a call's pictures coded and decoded, and each vector kernel against its plain body.
     Bench,
     Input(Event),
@@ -415,6 +429,28 @@ impl Command {
                     .map(|address| Command::Hermes(Hermes::At(address)))
                     .map_err(|_| ParseError::UnexpectedArgument),
             },
+            "todo" => match rest {
+                "" => Ok(Command::Todo(Todo::Show)),
+                "add" => Err(ParseError::MissingArgument),
+                _ if rest.starts_with("add ") => {
+                    let words = &rest["add ".len()..];
+                    if words.trim().is_empty() {
+                        Err(ParseError::MissingArgument)
+                    } else {
+                        Ok(Command::Todo(Todo::Add(words.trim().to_string())))
+                    }
+                }
+                "done" => Err(ParseError::MissingArgument),
+                _ if rest.starts_with("done ") => {
+                    let id = rest["done ".len()..].trim();
+                    if id.is_empty() {
+                        Err(ParseError::MissingArgument)
+                    } else {
+                        Ok(Command::Todo(Todo::Done(id.to_string())))
+                    }
+                }
+                _ => Err(ParseError::UnexpectedArgument),
+            },
             "speakr" => match rest {
                 "" => Ok(Command::Speakr(Speakr::Show)),
                 "off" => Ok(Command::Speakr(Speakr::Off)),
@@ -489,6 +525,7 @@ impl Command {
             | Command::DeviceTunnel(_)
             | Command::Hermes(_)
             | Command::Speakr(_)
+            | Command::Todo(_)
             | Command::Bench
             | Command::Input(_)
             | Command::Pose(_)
@@ -559,6 +596,7 @@ impl Command {
             | Command::Speakr(
                 Speakr::Key(_) | Speakr::ForgetKey | Speakr::Check | Speakr::Status(_) | Speakr::Summary(_),
             )
+            | Command::Todo(_)
             | Command::Bench => true,
             Command::Ping(_)
             | Command::Reboot
@@ -633,6 +671,9 @@ impl Command {
             Command::Speakr(Speakr::Check) => "speakr check".into(),
             Command::Speakr(Speakr::Status(stem)) => format!("speakr status {stem}"),
             Command::Speakr(Speakr::Summary(stem)) => format!("speakr summary {stem}"),
+            Command::Todo(Todo::Show) => "todo".into(),
+            Command::Todo(Todo::Add(words)) => format!("todo add {words}"),
+            Command::Todo(Todo::Done(id)) => format!("todo done {id}"),
             Command::Bench => "bench".into(),
             Command::Input(Event::PttDown) => "input ptt down".into(),
             Command::Input(Event::PttUp) => "input ptt up".into(),
@@ -713,6 +754,9 @@ mod tests {
             Command::Speakr(Speakr::Check),
             Command::Speakr(Speakr::Status("20261016_140200".into())),
             Command::Speakr(Speakr::Summary("20261016_140200".into())),
+            Command::Todo(Todo::Show),
+            Command::Todo(Todo::Add("call the plumber Friday".into())),
+            Command::Todo(Todo::Done("546A5E4E-F87E-4B9E-935C-3937A989CA60".into())),
             Command::Bench,
             Command::Input(Event::PttDown),
             Command::Input(Event::PttUp),
@@ -839,7 +883,7 @@ mod tests {
         );
     }
 
-    const EVERY_VERB: [&str; 58] = [
+    const EVERY_VERB: [&str; 61] = [
         "tunnel W0ludGVyZmFjZV0K",
         "tunnel hermes",
         "tunnel hermes forget",
@@ -862,6 +906,9 @@ mod tests {
         "speakr check",
         "speakr status 20261016_140200",
         "speakr summary 20261016_140200",
+        "todo",
+        "todo add call the plumber",
+        "todo done 546A5E4E-F87E-4B9E-935C-3937A989CA60",
         "bench",
         "sum /a",
         "unlock opening",
@@ -965,6 +1012,7 @@ mod tests {
                         | Command::Speakr(
                             Speakr::Key(_) | Speakr::ForgetKey | Speakr::Check | Speakr::Status(_) | Speakr::Summary(_)
                         )
+                        | Command::Todo(_)
                 );
             assert_eq!(command.needs_thread(), needs_thread, "{line}");
         }
